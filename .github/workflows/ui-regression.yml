@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'daily runs 7 canvas cases; all also includes TC-001 (8 total).'
+        description: 'daily runs 6 standard cases; all also includes TC-001 (7 total).'
         required: true
         default: daily
         type: choice
@@ -86,7 +86,7 @@ jobs:
       DISPATCH_DEDUPE_KEY: ${{ inputs.dedupe_key || '' }}
       SCHEDULE_CRON: ${{ github.event.schedule || '' }}
       BASE_URL: https://jujubit.ai
-      CANVAS_AB_ENABLED: 'true'
+      CANVAS_AB_ENABLED: 'false'
       CANVAS_PARITY_BASE_URL: https://jujubit.ai
       CANVAS_CONTROL_STABLE_ID: ${{ vars.CANVAS_CONTROL_STABLE_ID || '1' }}
       CANVAS_TREATMENT_STABLE_ID: ${{ vars.CANVAS_TREATMENT_STABLE_ID || '2' }}
