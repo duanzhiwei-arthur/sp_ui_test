@@ -189,6 +189,10 @@ jobs:
       - name: Run dispatched regression and notify Feishu
         id: regression
         if: steps.dedupe.outputs.duplicate == 'false'
+        env:
+          SHOPIFY_UI_SIGNATURE: ${{ secrets.SHOPIFY_UI_SIGNATURE }}
+          SHOPIFY_UI_SIGNATURE_INPUT: ${{ secrets.SHOPIFY_UI_SIGNATURE_INPUT }}
+          SHOPIFY_UI_SIGNATURE_AGENT: ${{ secrets.SHOPIFY_UI_SIGNATURE_AGENT }}
         run: npm run test:scheduled
 
       - name: Build lightweight bot evidence

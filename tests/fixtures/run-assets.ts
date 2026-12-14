@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, type CDPSession, type Page, type Request, type Response, type Route } from '@playwright/test';
+import { webBotHeadersForUrl } from './shopify-web-bot-auth.js';
 
 export interface OwnedAsset { assetId: string; taskId?: string; traceId?: string; imageUrl?: string; terminal: boolean; deleted?: boolean }
 const safeId = (value: unknown): string | undefined => (typeof value === 'string' || Number.isSafeInteger(value))
@@ -87,7 +88,11 @@ export class RunAssets {
     this.armedDelete = undefined; // 一次性授权，禁止应用重放或重复删除。
     try {
       // DELETE不能通过307/308重定向到其他资产；最多发一次，不做网络重试。
-      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 20_000 });
+      // route.fetch uses Node's HTTP client, outside Chromium's request signer.
+      // Retain the same origin and one-shot DELETE guards; do not follow redirects.
+      const auth = webBotHeadersForUrl(request.url());
+      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 20_000,
+        ...(auth ? { headers: { ...await request.allHeaders(), ...auth } } : {}) });
       try {
         if (response.status() >= 300 && response.status() < 400) {
           this.deleteBlocked = true; this.gaps.add('已阻止DELETE重定向，不重放删除'); await route.abort('blockedbyclient');

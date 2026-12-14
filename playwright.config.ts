@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import 'dotenv/config';
+import { webBotAuthRequested } from './tests/fixtures/shopify-web-bot-auth.js';
 
 export default defineConfig({
   testDir: './tests',
@@ -21,7 +22,8 @@ export default defineConfig({
     // The installed Chromium bundle is used directly; it avoids a separate
     // headless-shell download in scheduled macOS runs.
     channel: 'chromium',
-    trace: 'retain-on-failure',
+    trace: webBotAuthRequested() ? 'off' : 'retain-on-failure',
+    serviceWorkers: webBotAuthRequested() ? 'block' : 'allow',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
     actionTimeout: 120_000,

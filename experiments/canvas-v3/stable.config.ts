@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import path from 'node:path';
 import { canvasRunOptions } from './run-options.js';
+import { webBotAuthRequested } from '../../tests/fixtures/shopify-web-bot-auth.js';
 
 const target = process.env.CANVAS_PARITY_BASE_URL;
 if (!target) throw new Error('设置CANVAS_PARITY_BASE_URL；真实分组模式不默认访问生产');
@@ -23,7 +24,8 @@ export default defineConfig({
     navigationTimeout: 120_000, actionTimeout: 60_000,
     // Polling DOM snapshots and response bodies dominate multi-GB traces.
     // Keep actions/logs, failure screenshots and video; full trace is opt-in.
-    screenshot: 'only-on-failure', trace: process.env.QA_FULL_TRACE === 'true' ? 'retain-on-failure'
+    serviceWorkers: webBotAuthRequested() ? 'block' : 'allow',
+    screenshot: 'only-on-failure', trace: webBotAuthRequested() ? 'off' : process.env.QA_FULL_TRACE === 'true' ? 'retain-on-failure'
       : { mode: 'retain-on-failure', snapshots: false, screenshots: false, sources: false, attachments: false },
     video: 'retain-on-failure' },
   projects: [

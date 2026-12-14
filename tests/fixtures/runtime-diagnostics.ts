@@ -3,9 +3,10 @@ import { test as base, expect } from './ga-cookie.js';
 import { watchSiteAccess } from '../pages/site-access.js';
 import { RunAssets, registerRunAssets } from './run-assets.js';
 import { installCanvasAssignment, type CanvasAssignment } from './canvas-assignment.js';
+import { redactWebBotSecrets } from './shopify-web-bot-auth.js';
 
 export function redactDiagnostic(value: string): string {
-  return value.replace(/\b(?:sk-|gh[pousr]_|github_pat_)[\w-]+/gu, '[SECRET]')
+  return redactWebBotSecrets(value).replace(/\b(?:sk-|gh[pousr]_|github_pat_)[\w-]+/gu, '[SECRET]')
     .replace(/(authorization|cookie|token|secret|password|api[_-]?key)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|(?:Bearer\s+)?[^\s,;]+)/giu, '$1=[REDACTED]')
     .replace(/\bBearer\s+[\w.+/=-]+/giu, 'Bearer [SECRET]')
     .replace(/https?:\/\/[^\s"'<>]+/gu, '[URL]')

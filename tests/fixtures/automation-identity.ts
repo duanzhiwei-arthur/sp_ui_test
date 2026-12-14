@@ -1,4 +1,5 @@
 import { test as base, expect, type Browser, type BrowserContext, type BrowserContextOptions } from '@playwright/test';
+import { installWebBotAuth, webBotHeaders } from './shopify-web-bot-auth.js';
 
 export const SDK_ANONYMOUS_ID_KEY = 'sdk_anonymous_id';
 export const SDK_ANONYMOUS_ID_VALUE = 'test';
@@ -36,7 +37,15 @@ export async function createAutomationContext(browser: Browser, options: Browser
 }
 
 export const test = base.extend({
-  context: async ({ context, baseURL }, use, testInfo) => {
+  context: async ({ context, baseURL, trace, serviceWorkers }, use, testInfo) => {
+    const headers = webBotHeaders();
+    if (headers) {
+      if (trace !== 'off' || serviceWorkers !== 'block') {
+        throw new Error('[WEB_BOT_AUTH_CONFIG] 签名运行必须关闭Trace并禁用Service Worker，防止泄露或漏签。');
+      }
+      installWebBotAuth(context, headers);
+      testInfo.annotations.push({ type: 'web-bot-auth', description: '已配置；仅签名https://jujubit.ai请求，不证明服务端已接受' });
+    }
     await installAutomationIdentity(context, baseURL);
     testInfo.annotations.push({ type: SDK_ANONYMOUS_ID_KEY, description: SDK_ANONYMOUS_ID_VALUE });
     await use(context);
