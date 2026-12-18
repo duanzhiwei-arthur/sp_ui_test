@@ -19,6 +19,7 @@ import { buildCanvasResultCard, isCanvasTreatment } from './canvas-result-card.m
 import { CANVAS_CASE_IDS, CANVAS_MAX_GENERATIONS_PER_RUN, hasCompleteCanvasScope, ALL_CASE_IDS, ALL_MAX_GENERATIONS_PER_RUN, hasCompleteAllScope, isCanvasControl } from './canvas-scope.mjs';
 import { failureCategory, failureCategoryLabel } from './failure-category.mjs';
 import { gaCookieRows } from './ga-cookie.mjs';
+import { collectRunEgress, formatRunEgress, withRunEgress, persistRunEgress } from './run-egress.mjs';
 import { deliverFailureVideo } from './failure-video-delivery.mjs';
 import { finalSummary, finalExitCode, mergeRecheckResult, recheckArgs, recheckMessage, recheckableCases } from './failure-recheck.mjs';
 
@@ -149,6 +150,8 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
     playwrightArgs.push('--headed');
   }
   if (selectedIds) playwrightArgs.push('--grep', selectedGrep(selectedIds));
+  const runEgress = [await collectRunEgress()];
+  console.log(`[egress] ${JSON.stringify(runEgress[0])}`);
   const playwrightExitCode = await run(playwrightBin, playwrightArgs, {
     ...process.env,
     PLAYWRIGHT_RESULTS_FILE: resultsFile,
@@ -160,6 +163,8 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
   });
 
   let summary = await loadSummary();
+  summary.runEgress = runEgress;
+  if (!await persistRunEgress(resultsFile, runEgress)) console.warn('[egress] 报告写入失败，日志与通知仍保留探测结果。');
   if (canvasSuite) {
     if (!(selectedIds ? completeSelectedScope(summary.caseResults, selectedIds) : (canvasAll ? hasCompleteAllScope : hasCompleteCanvasScope)(summary.caseResults)) || summary.caseResults.some(row => row.status === 'skipped')) {
       summary.reportErrors = [...(summary.reportErrors ?? []), { message: `应完整执行${(selectedIds ?? (canvasAll ? ALL_CASE_IDS : CANVAS_CASE_IDS)).length}条，不允许缺组、重复或跳过冒充通过` }];
@@ -176,6 +181,9 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
     const recheckArgsValue = recheckArgs(mode, canvasSuite ? [{ ...failedCase, file: undefined }] : [failedCase]);
     console.log(`[recheck] 30秒冷却后单独复核（最多一次）：${failedCase.title}`);
     await delay(30_000);
+    const recheckEgress = await collectRunEgress({ phase: 'recheck', caseId: failedCase.title.match(/(?:EXP-)?TC-\d{2,3}/)?.[0] ?? null });
+    runEgress.push(recheckEgress);
+    console.log(`[egress] ${JSON.stringify(recheckEgress)}`);
     const projectArgs = canvasSuite ? [`--config=${canvasConfig}`, `--project=${isCanvasTreatment(failedCase.title) ? 'canvas-treatment' : isCanvasControl(failedCase.title) ? 'canvas-control' : 'other-cases'}`] : ['--project=chromium'];
     const recheckExit = await run(playwrightBin, ['test', ...projectArgs, '--retries=0',
       '--output', path.join(testResultsDir, `failure-recheck-artifacts-${index + 1}`), ...recheckArgsValue], {
@@ -187,6 +195,7 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
       TRACKING_TEST_ENABLED: 'false', TRACKING_FAULT_INJECTION_ENABLED: 'false'
     });
     const recheckSummary = await loadSummary(recheckResultsFile);
+    await persistRunEgress(recheckResultsFile, [recheckEgress]);
     if (recheckExit !== 0 && recheckSummary.caseResults?.every(item => item.status === 'passed')) {
       recheckSummary.reportErrors = [...(recheckSummary.reportErrors ?? []), { message: '复核进程异常退出，不能按通过处理' }];
     }
@@ -195,7 +204,7 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
     // Keep the original Playwright outcome and evidence; add only review metadata.
     try {
       const originalReport = JSON.parse(await readFile(resultsFile, 'utf8'));
-      await writeFile(resultsFile, JSON.stringify({ ...originalReport, initialExitCode: playwrightExitCode, recheck: summary.recheck }, null, 2));
+      await writeFile(resultsFile, JSON.stringify({ ...originalReport, runEgress, initialExitCode: playwrightExitCode, recheck: summary.recheck }, null, 2));
     } catch (error) {
       // A metadata write failure must not suppress the original failure alert.
       console.error(`[recheck] 复核元数据写入失败；仍发送首次结果与内存复核结论：${error.message}`);
@@ -203,6 +212,10 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
     console.log(`[recheck] 二次复核退出码：${recheckExit}；${recheckMessage(summary)}`);
   }
   summary = finalSummary(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${formatRunEgress(runEgress)}\n`); }
+    catch { console.warn('[egress] GitHub摘要写入失败，不影响测试结论。'); }
+  }
   const finishedAt = new Date();
   if (summary.stats) summary.stats.duration = finishedAt.getTime() - startedAt.getTime();
   const validateFailureRecord = process.env.FEISHU_FAILURE_RECORD_VALIDATION === 'true';
@@ -286,6 +299,7 @@ async function readSummary(file) {
     failureDetails,
     caseResults,
     recheck: report.recheck,
+    runEgress: report.runEgress,
     readError: null
   });
 }
@@ -469,6 +483,7 @@ function buildMessage({ testExitCode, mode, startedAt, finishedAt, summary }) {
     `[JuJuBit UI] ${headline}`,
     `模式：${modeLabel}`,
     `机器：${hostname()}`,
+    formatRunEgress(summary.runEgress),
     `开始：${formatChinaTime(startedAt)}`,
     `耗时：${formatDuration(durationMs)}`
   ];
@@ -554,6 +569,10 @@ function loadExperimentCommandRegistry() {
 }
 
 function buildResultCard({ testExitCode, mode, startedAt, finishedAt, summary }) {
+  return withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress);
+}
+
+function buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }) {
   if (!selectedIds && (canvasSuite || summary.caseResults?.some(item => isCanvasTreatment(item.title)))) return buildCanvasResultCard({ summary, testExitCode, finishedAt, runId: process.env.GITHUB_RUN_ID, headSha: process.env.GITHUB_SHA, runUrl: buildGitHubRunUrl(), allCases: canvasAll });
   const compactCard = buildCompactSuccessCard({
     testExitCode, summary, finishedAt,
@@ -1318,6 +1337,7 @@ function buildExecutionRecord({ title, testExitCode, mode, startedAt, finishedAt
     `<p><b>测试统计：</b>${escapeXml(statistics)}</p>`,
     ...(recheckMessage(summary) ? [`<p>${escapeXml(recheckMessage(summary))}</p>`] : []),
     ...firstGenerationFailureMessages(summary).map(content => `<p>${escapeXml(content).replaceAll('\n', '<br/>')}</p>`),
+    ...(summary.runEgress?.length ? [`<h2>出口IP记录</h2><p>${escapeXml(formatRunEgress(summary.runEgress)).replaceAll('\n', '<br/>')}</p>`] : []),
     '<h2>失败原因</h2>',
     `<table><thead><tr><th background-color="light-gray">用例</th><th background-color="light-gray">自动分析</th><th background-color="light-gray">原始错误</th></tr></thead><tbody>${failureRows}</tbody></table>`,
     '<h2>初步判断与修复建议</h2>',
@@ -1445,7 +1465,7 @@ async function sendAppNotification(config, text, failureArtifacts, card, mention
     if (['group', 'topic'].includes(chat.data?.chat_mode)) {
       const policy = groupFailurePolicy(summary);
       if (policy.suppress) { console.log('[feishu] 仅断言/交互检查异常，抑制群卡片、@提醒和录像；原失败状态与证据保留。'); return; }
-      card = buildGroupFailureCard(summary, policy, buildGitHubRunUrl());
+      card = withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress);
       const allowed = new Set(policy.reportable.map(row => row.title));
       failureArtifacts = failureArtifacts.filter(row => allowed.has(row.title));
     }

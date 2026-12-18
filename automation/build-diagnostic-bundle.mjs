@@ -3,6 +3,7 @@ import path from 'node:path';
 import { collectGenerationEvidence } from './generation-evidence.mjs';
 import { failureCategory } from './failure-category.mjs';
 import { sanitizeBrowserEvidence } from './generation-browser-evidence.mjs';
+import { sanitizeRunEgress } from './run-egress.mjs';
 
 // Text-only evidence for the read-only bot. Videos stay in separate artifacts.
 export function redact(text) {
@@ -147,7 +148,7 @@ export async function buildBundle(root = process.cwd(), env = process.env) {
   catch { /* No notification failure marker. */ }
   const bundle = { version: 1, runId: env.GITHUB_RUN_ID, headSha: env.GITHUB_SHA, notificationError,
     ...(env.SCHEDULED_TEST_MODE === 'selected' ? { selectedCaseIds: (env.SELECTED_CASE_IDS ?? '').split(',').filter(Boolean) } : {}),
-    runAttempt: env.GITHUB_RUN_ATTEMPT, stats: report.stats,
+    runAttempt: env.GITHUB_RUN_ATTEMPT, stats: report.stats, runEgress: sanitizeRunEgress(report.runEgress),
     // Raw cases above remain first-attempt evidence; never claim recovery was
     // a clean first pass. Preserve both attempts for the read-only bot.
     recheck: report.recheck ? { enabled: true, cases: (report.recheck.cases ?? []).slice(0, 50).map(item => ({
