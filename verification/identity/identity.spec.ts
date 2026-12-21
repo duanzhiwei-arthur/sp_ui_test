@@ -9,28 +9,32 @@ async function mockSite(context: BrowserContext) {
   // No real network, generation or analytics delivery. Earliest page script
   // snapshots storage to verify the SDK sees test on its first read.
   await context.route('**/*', route => route.fulfill({ contentType: 'text/html', body: `
-    <script>window.identityAtBoot = localStorage.getItem('sdk_anonymous_id');</script>
+    <script>window.identityAtBoot = [localStorage.getItem('sdk_anonymous_id'), localStorage.getItem('sdk_id_v2')];</script>
     <main>Identity fixture</main><a href="/popup" target="_blank">Open popup</a>` }));
 }
 const readBoot = (page: Page) => page.evaluate(() => Reflect.get(window, 'identityAtBoot'));
 
 test('default page sees plain string test before its first script; fixture annotation is present', async ({ context, page }, info) => {
   await mockSite(context); await page.goto('/');
-  expect(await readBoot(page)).toBe('test');
-  expect(await page.evaluate(() => localStorage.getItem('sdk_anonymous_id'))).toBe('test');
+  expect(await readBoot(page)).toEqual(['test', 'test']);
+  expect(await page.evaluate(() => [localStorage.getItem('sdk_anonymous_id'), localStorage.getItem('sdk_id_v2')])).toEqual(['test', 'test']);
   expect(info.annotations).toContainEqual({ type: 'sdk_anonymous_id', description: 'test' });
+  expect(info.annotations).toContainEqual({ type: 'sdk_id_v2', description: 'test' });
 });
 
 test('refresh and next document restore value and retain unrelated identities', async ({ context, page }) => {
   await mockSite(context); await page.goto('/');
   await page.evaluate(() => {
-    localStorage.setItem('sdk_anonymous_id', 'old-random');
     localStorage.setItem('_anonymous_id', 'existing-visitor');
     localStorage.setItem('stable_id', 'existing-experiment');
     localStorage.setItem('statsig.stable_id.3770913638', '"2"');
   });
   for (const navigate of [() => page.reload(), () => page.goto('/products/customize-your-own')]) {
-    await navigate(); expect(await readBoot(page)).toBe('test');
+    await page.evaluate(() => {
+      localStorage.setItem('sdk_anonymous_id', 'old-random');
+      localStorage.setItem('sdk_id_v2', 'old-v2');
+    });
+    await navigate(); expect(await readBoot(page)).toEqual(['test', 'test']);
     expect(await page.evaluate(() => [localStorage.getItem('_anonymous_id'), localStorage.getItem('stable_id'), localStorage.getItem('statsig.stable_id.3770913638')]))
       .toEqual(['existing-visitor', 'existing-experiment', '"2"']);
   }
@@ -40,10 +44,10 @@ test('fresh retry-like contexts and existing storageState both receive test', as
   for (let i = 0; i < 2; i++) {
     const context = await createAutomationContext(browser, { baseURL: 'https://jujubit.ai', storageState: {
       cookies: [], origins: [{ origin: 'https://jujubit.ai', localStorage: [
-        { name: 'sdk_anonymous_id', value: 'previous' }, { name: 'stable_id', value: 'control' }] }] } });
+        { name: 'sdk_anonymous_id', value: 'previous' }, { name: 'sdk_id_v2', value: 'previous-v2' }, { name: 'stable_id', value: 'control' }] }] } });
     try {
       await mockSite(context); const page = await context.newPage(); await page.goto('/');
-      expect(await readBoot(page)).toBe('test');
+      expect(await readBoot(page)).toEqual(['test', 'test']);
       expect(await page.evaluate(() => localStorage.getItem('stable_id'))).toBe('control');
     } finally { await context.close(); }
   }
@@ -52,18 +56,18 @@ test('fresh retry-like contexts and existing storageState both receive test', as
 test('popup and additional pages inherit injection', async ({ context, page }) => {
   await mockSite(context); await page.goto('/');
   const [popup] = await Promise.all([page.waitForEvent('popup'), page.getByRole('link').click()]);
-  await popup.waitForLoadState(); expect(await readBoot(popup)).toBe('test');
-  const extra = await context.newPage(); await extra.goto('/second'); expect(await readBoot(extra)).toBe('test');
+  await popup.waitForLoadState(); expect(await readBoot(popup)).toEqual(['test', 'test']);
+  const extra = await context.newPage(); await extra.goto('/second'); expect(await readBoot(extra)).toEqual(['test', 'test']);
 });
 
 test('third-party pages retain their own ID; returning to storefront still sets test', async ({ browser }) => {
   const context = await createAutomationContext(browser, { baseURL: 'https://jujubit.ai', storageState: {
-    cookies: [], origins: [{ origin: 'https://checkout.example', localStorage: [{ name: 'sdk_anonymous_id', value: 'provider-id' }] }] } });
+    cookies: [], origins: [{ origin: 'https://checkout.example', localStorage: [{ name: 'sdk_anonymous_id', value: 'provider-id' }, { name: 'sdk_id_v2', value: 'provider-v2' }] }] } });
   try {
     await mockSite(context); const page = await context.newPage();
-    await page.goto('https://checkout.example'); expect(await readBoot(page)).toBe('provider-id');
-    await page.goto('https://other.example'); expect(await readBoot(page)).toBeNull();
-    await page.goto('https://www.jujubit.ai'); expect(await readBoot(page)).toBe('test');
+    await page.goto('https://checkout.example'); expect(await readBoot(page)).toEqual(['provider-id', 'provider-v2']);
+    await page.goto('https://other.example'); expect(await readBoot(page)).toEqual([null, null]);
+    await page.goto('https://www.jujubit.ai'); expect(await readBoot(page)).toEqual(['test', 'test']);
   } finally { await context.close(); }
 });
 
@@ -71,24 +75,24 @@ test('configured preview origin is supported without assigning test to productio
   const context = await createAutomationContext(browser, { baseURL: 'https://preview.example' });
   try {
     await mockSite(context); const page = await context.newPage();
-    await page.goto('/'); expect(await readBoot(page)).toBe('test');
-    await page.goto('https://jujubit.ai'); expect(await readBoot(page)).toBeNull();
+    await page.goto('/'); expect(await readBoot(page)).toEqual(['test', 'test']);
+    await page.goto('https://jujubit.ai'); expect(await readBoot(page)).toEqual([null, null]);
   } finally { await context.close(); }
   expect(() => automationOrigins('file:///tmp/test')).toThrow('HTTP(S)');
 });
 
 diagnosticTest('daily runtime-diagnostics fixture inherits identity', async ({ context, page }) => {
-  await mockSite(context); await page.goto('/'); expect(await readBoot(page)).toBe('test');
+  await mockSite(context); await page.goto('/'); expect(await readBoot(page)).toEqual(['test', 'test']);
 });
 
 experimentTest('experiment fixture inherits identity without changing its configured stable ID', async ({ context, page, experiment }) => {
-  await mockSite(context); await page.goto('/'); expect(await readBoot(page)).toBe('test');
+  await mockSite(context); await page.goto('/'); expect(await readBoot(page)).toEqual(['test', 'test']);
   if (experiment.variant.stableId) expect(await page.evaluate(() => localStorage.getItem('stable_id'))).toBe(experiment.variant.stableId);
 });
 
-parityTest('新画板同业务链路继承sdk_anonymous_id=test，实验覆盖配置独立保留', async ({ context, page, board }) => {
+parityTest('新画板同业务链路继承两个SDK身份值test，实验覆盖配置独立保留', async ({ context, page, board }) => {
   void board;
-  await mockSite(context);await page.goto('/');expect(await readBoot(page)).toBe('test');
+  await mockSite(context);await page.goto('/');expect(await readBoot(page)).toEqual(['test', 'test']);
   const overrides=await page.evaluate(()=>JSON.parse(localStorage.getItem('_statsig_override')!));
   expect(overrides).toEqual({canvas_v3_109:{enable:true}});
   expect(await page.evaluate(()=>localStorage.getItem('sak_anonymous_id'))).toBeNull();
@@ -107,8 +111,8 @@ test('live storefront storage check @live', async ({ page }) => {
   test.skip(process.env.IDENTITY_LIVE_CHECK !== 'true', 'Only explicitly run the read-only real-site check');
   test.setTimeout(150_000);
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 90_000 });
-  expect(await page.evaluate(() => localStorage.getItem('sdk_anonymous_id'))).toBe('test');
+  expect(await page.evaluate(() => [localStorage.getItem('sdk_anonymous_id'), localStorage.getItem('sdk_id_v2')])).toEqual(['test', 'test']);
   // Allow site SDK initialization; do not click/upload/generate or collect cookies.
   await page.waitForTimeout(5_000);
-  expect(await page.evaluate(() => localStorage.getItem('sdk_anonymous_id'))).toBe('test');
+  expect(await page.evaluate(() => [localStorage.getItem('sdk_anonymous_id'), localStorage.getItem('sdk_id_v2')])).toEqual(['test', 'test']);
 });

@@ -2,6 +2,7 @@ import { test as base, expect, type Browser, type BrowserContext, type BrowserCo
 import { installWebBotAuth, webBotHeaders } from './shopify-web-bot-auth.js';
 
 export const SDK_ANONYMOUS_ID_KEY = 'sdk_anonymous_id';
+export const SDK_ID_V2_KEY = 'sdk_id_v2';
 export const SDK_ANONYMOUS_ID_VALUE = 'test';
 
 export function automationOrigins(baseURL?: string): string[] {
@@ -17,12 +18,17 @@ export function automationOrigins(baseURL?: string): string[] {
 }
 
 export async function installAutomationIdentity(context: BrowserContext, baseURL?: string): Promise<void> {
-  await context.addInitScript(({ origins, key, value }) => {
+  await context.addInitScript(({ origins, anonymousIdKey, idV2Key, value }) => {
     if (!origins.includes(window.location.origin)) return;
     // Run before the site's SDK initializes, on every navigation/new page.
-    // Only set this exact key; do not change _anonymous_id or Statsig stable IDs.
-    window.localStorage.setItem(key, value);
-  }, { origins: automationOrigins(baseURL), key: SDK_ANONYMOUS_ID_KEY, value: SDK_ANONYMOUS_ID_VALUE });
+    window.localStorage.setItem(anonymousIdKey, value);
+    window.localStorage.setItem(idV2Key, value);
+  }, {
+    origins: automationOrigins(baseURL),
+    anonymousIdKey: SDK_ANONYMOUS_ID_KEY,
+    idV2Key: SDK_ID_V2_KEY,
+    value: SDK_ANONYMOUS_ID_VALUE
+  });
 }
 
 export async function createAutomationContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {
@@ -47,7 +53,10 @@ export const test = base.extend({
       testInfo.annotations.push({ type: 'web-bot-auth', description: '已配置；仅签名https://jujubit.ai请求，不证明服务端已接受' });
     }
     await installAutomationIdentity(context, baseURL);
-    testInfo.annotations.push({ type: SDK_ANONYMOUS_ID_KEY, description: SDK_ANONYMOUS_ID_VALUE });
+    testInfo.annotations.push(
+      { type: SDK_ANONYMOUS_ID_KEY, description: SDK_ANONYMOUS_ID_VALUE },
+      { type: SDK_ID_V2_KEY, description: SDK_ANONYMOUS_ID_VALUE }
+    );
     await use(context);
   }
 });
