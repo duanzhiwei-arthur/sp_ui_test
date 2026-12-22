@@ -21,6 +21,8 @@ export function mergeRecheckResult(summary, recheckSummary, recheckedCases) {
     return {
       title: item.title,
       initialStatus: item.status,
+      firstIdentitySetup: item.identitySetup ?? null,
+      secondIdentitySetup: matches.length === 1 ? matches[0].identitySetup ?? null : null,
       firstGaCookie: item.gaCookie ?? null,
       secondGaCookie: matches.length === 1 ? matches[0].gaCookie ?? null : null,
       firstFailure: summary.failureDetails?.find(detail => detail.title === item.title),

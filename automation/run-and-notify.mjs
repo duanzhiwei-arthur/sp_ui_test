@@ -19,6 +19,7 @@ import { buildCanvasResultCard, isCanvasTreatment } from './canvas-result-card.m
 import { CANVAS_CASE_IDS, CANVAS_MAX_GENERATIONS_PER_RUN, hasCompleteCanvasScope, ALL_CASE_IDS, ALL_MAX_GENERATIONS_PER_RUN, hasCompleteAllScope, isCanvasControl } from './canvas-scope.mjs';
 import { failureCategory, failureCategoryLabel } from './failure-category.mjs';
 import { gaCookieRows } from './ga-cookie.mjs';
+import { collectIdentitySetup, withIdentitySetup } from './identity-card.mjs';
 import { collectRunEgress, formatRunEgress, withRunEgress, persistRunEgress } from './run-egress.mjs';
 import { deliverFailureVideo } from './failure-video-delivery.mjs';
 import { finalSummary, finalExitCode, mergeRecheckResult, recheckArgs, recheckMessage, recheckableCases } from './failure-recheck.mjs';
@@ -323,7 +324,8 @@ async function collectFailures(suite, failures, failureArtifacts, failureDetails
       : rawFile && (path.isAbsolute(rawFile) ? rawFile : rawFile.startsWith('tests/') ? rawFile : `tests/${path.basename(rawFile)}`);
     const gaCookie = await collectGaCookie(spec.tests ?? []);
     const readRetries = (spec.tests ?? []).flatMap(test => test.annotations ?? []).filter(a => a.type === 'read-only-retry').length;
-    caseResults.push({ title: spec.title, status: caseStatus, file, gaCookie, readRetries });
+    caseResults.push({ title: spec.title, status: caseStatus, file, gaCookie, readRetries,
+      identitySetup: collectIdentitySetup(spec.tests ?? []) });
     if (['failed', 'flaky'].includes(caseStatus)) {
       failures.push(spec.title);
       const failedResults = (spec.tests ?? [])
@@ -569,7 +571,7 @@ function loadExperimentCommandRegistry() {
 }
 
 function buildResultCard({ testExitCode, mode, startedAt, finishedAt, summary }) {
-  return withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress);
+  return withIdentitySetup(withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress), summary);
 }
 
 function buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }) {
@@ -1465,7 +1467,7 @@ async function sendAppNotification(config, text, failureArtifacts, card, mention
     if (['group', 'topic'].includes(chat.data?.chat_mode)) {
       const policy = groupFailurePolicy(summary);
       if (policy.suppress) { console.log('[feishu] 仅断言/交互检查异常，抑制群卡片、@提醒和录像；原失败状态与证据保留。'); return; }
-      card = withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress);
+      card = withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary);
       const allowed = new Set(policy.reportable.map(row => row.title));
       failureArtifacts = failureArtifacts.filter(row => allowed.has(row.title));
     }
