@@ -316,6 +316,15 @@ async function loadSummary(file = resultsFile) {
   }));
 }
 
+function failedStepTitle(steps = []) {
+  for (const step of steps) {
+    const nested = failedStepTitle(step.steps);
+    if (nested) return nested;
+    if (step.error) return step.title;
+  }
+  return undefined;
+}
+
 async function collectFailures(suite, failures, failureArtifacts, failureDetails, caseResults) {
   for (const spec of suite.specs ?? []) {
     const caseStatus = resolveCaseStatus(spec);
@@ -343,6 +352,7 @@ async function collectFailures(suite, failures, failureArtifacts, failureDetails
       failureDetails.push({
         title: spec.title,
         reason,
+        step: failedStepTitle(failedResults.at(-1)?.steps),
         category: failureCategory(reason),
         generationEvidence: await collectGenerationEvidence(failedResults.at(-1), projectRoot),
         analysis: analyzeFailureReason(spec.title, reason)
@@ -1433,10 +1443,9 @@ async function sendFeishuNotification(text, failureArtifacts, card, mentionAllOn
 
   if (mentionAllOnFailure) {
     const policy = groupFailurePolicy(summary);
-    if (policy.suppress) { console.log('[feishu] 仅断言/交互检查异常，抑制群告警；原失败状态与证据保留。'); return; }
-    text = policy.reportable.map(row => `${row.kinds.join('、')}｜${row.title}\n${row.reason}`).join('\n\n') || '执行或报告不完整，原因待查。';
+    card = withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary);
   }
-  await sendWebhookMessage(text);
+  await sendWebhookMessage(text, card);
 }
 
 function readAppConfig() {
@@ -1466,7 +1475,7 @@ async function sendAppNotification(config, text, failureArtifacts, card, mention
     const chat = await fetchFeishu(`/open-apis/im/v1/chats/${encodeURIComponent(config.receiveId)}`, { headers: { authorization: `Bearer ${token}` } });
     if (['group', 'topic'].includes(chat.data?.chat_mode)) {
       const policy = groupFailurePolicy(summary);
-      if (policy.suppress) { console.log('[feishu] 仅断言/交互检查异常，抑制群卡片、@提醒和录像；原失败状态与证据保留。'); return; }
+      mentionAllOnFailure = policy.alert;
       card = withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary);
       const allowed = new Set(policy.reportable.map(row => row.title));
       failureArtifacts = failureArtifacts.filter(row => allowed.has(row.title));
@@ -1678,7 +1687,7 @@ function appHeaders(token) {
   };
 }
 
-async function sendWebhookMessage(text) {
+async function sendWebhookMessage(text, card) {
   const webhook = process.env.FEISHU_WEBHOOK_URL?.trim();
   if (!webhook) {
     console.warn('[feishu] 未配置企业应用机器人或 FEISHU_WEBHOOK_URL，本次仅完成测试，不发送消息。');
@@ -1690,7 +1699,7 @@ async function sendWebhookMessage(text) {
     throw new Error('FEISHU_WEBHOOK_URL 必须使用 HTTPS');
   }
 
-  const payload = {
+  const payload = card ? { msg_type: 'interactive', card } : {
     msg_type: 'text',
     content: {
       // Webhooks cannot verify group members with an app token. Never fall

@@ -33,23 +33,24 @@ export function groupFailurePolicy(summary = {}) {
     const reasons = [review?.firstFailure?.reason, review?.secondFailure?.reason, reason].filter(Boolean);
     const kinds = [...new Set((reasons.length ? reasons : ['']).map(groupFailureKind))];
     const reportable = kinds.filter(kind => kind !== '断言或交互检查异常');
-    return { title: row.title, reason, kinds: reportable.length ? reportable : ['断言或交互检查异常'], suppressed: reportable.length === 0 };
+    return { title: row.title, reason, step: review?.secondFailure?.step || detail?.step || review?.firstFailure?.step, kinds: reportable.length ? reportable : ['断言或交互检查异常'], quiet: reportable.length === 0 };
   });
   const evidenceGap = Boolean(summary.readError || summary.reportErrors?.length || !summary.caseResults?.length);
-  return { reportable: rows.filter(row => !row.suppressed), suppressed: rows.filter(row => row.suppressed),
-    suppress: !evidenceGap && rows.length > 0 && rows.every(row => row.suppressed), evidenceGap };
+  return { rows, reportable: rows.filter(row => !row.quiet),
+    alert: evidenceGap || rows.some(row => !row.quiet), evidenceGap };
 }
 
 const escape = value => String(value ?? '').replace(/[&<>*`_\[\]]/g, c => `&#${c.charCodeAt(0)};`);
 export function buildGroupFailureCard(summary, policy, runUrl) {
-  const labels = [...new Set(policy.reportable.flatMap(row => row.kinds))];
+  const labels = [...new Set(policy.rows.flatMap(row => row.kinds))];
   const label = labels.length === 1 ? labels[0] : '分类异常报告';
   const cookies = gaCookieRows(summary);
   return { schema: '2.0', config: { width_mode: 'compact' },
     header: { title: { tag: 'plain_text', content: `JuJuBit · ${label}` }, template: 'red' },
     body: { elements: [
-      { tag: 'markdown', content: `本次需关注 ${policy.reportable.length} 条${policy.suppressed.length ? `；另有 ${policy.suppressed.length} 条断言／交互检查未作群告警` : ''}。测试失败状态和完整证据仍保留在运行记录。` },
-      ...policy.reportable.map(row => ({ tag: 'markdown', content: `**${escape(row.title)}**\n分类：${escape(row.kinds.join('、'))}\n${escape(row.reason).slice(0, 1800)}` })),
+      { tag: 'markdown', content: `本轮 ${summary.caseResults?.filter(row => row.status === 'passed').length ?? 0}/${summary.caseResults?.length ?? 0} 条通过，${policy.rows.length} 条失败。` },
+      ...(summary.recheck?.cases ?? []).map(row => ({ tag: 'markdown', content: `${escape(row.title)} · ${row.finalStatus === 'failed-on-recheck' ? '复核仍失败' : row.finalStatus === 'passed-on-recheck' ? '复核通过' : '复核结果未确认'}` })),
+      ...policy.rows.map(row => ({ tag: 'markdown', content: `**${escape(row.title)}**\n${row.step ? `失败步骤 ${escape(row.step)}\n` : ''}${escape(row.kinds.join('、'))}\n${escape(row.reason).slice(0, row.quiet ? 600 : 1800)}` })),
       ...(policy.evidenceGap ? [{ tag: 'markdown', content: '执行或报告存在证据缺口，不能确认通过，请核对完整运行。' }] : []),
       { tag: 'collapsible_panel', expanded: false, header: { title: { tag: 'plain_text', content: 'GA Cookie诊断' } }, elements: cookies.length ? cookies.map(row => ({ tag: 'markdown', content: `${escape(row.title)}\ncookieValue=${escape(row.cookieValue)}\ncookieClientId=${escape(row.cookieClientId)}` })) : [{ tag: 'markdown', content: '未采集' }] },
       ...(runUrl?.startsWith('https://') ? [{ tag: 'button', text: { tag: 'plain_text', content: '查看完整运行与证据' }, behaviors: [{ type: 'open_url', default_url: runUrl }] }] : []),

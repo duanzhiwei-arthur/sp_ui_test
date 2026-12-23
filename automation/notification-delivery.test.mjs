@@ -89,7 +89,7 @@ for (const broken of [false, true]) {
   });
 }
 
-for (const [mode, reason, shouldSend] of [['group', 'Error: expect(locator).toBeVisible() failed', false],
+for (const [mode, reason, shouldSend] of [['group', 'Error: expect(locator).toBeVisible() failed', true],
   ['p2p', 'Error: expect(locator).toBeVisible() failed', true], ['group', '[SITE_VERIFICATION] blocked', true],
   ['group', '[READ_TRANSPORT] timeout', true]]) {
   test(`group policy real entry ${mode}: ${reason}`, async () => {
@@ -113,3 +113,45 @@ for (const [mode, reason, shouldSend] of [['group', 'Error: expect(locator).toBe
     if (reason.includes('READ_TRANSPORT')) assert.match(sent, /网络问题/);
   });
 }
+
+test('断言失败实际发送卡片并保留SDK值与步骤，启用提醒时仍跳过@和录像上传', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'quiet-result-'));
+  const results = path.join(directory, 'results.json');
+  const log = path.join(directory, 'messages.jsonl');
+  const preload = path.join(directory, 'mock.mjs');
+  const title = 'TC-04: 返回 Create';
+  const reason = 'expect(locator).toBeEnabled() failed';
+  await writeFile(log, '');
+  await writeFile(results, JSON.stringify({ stats: { expected: 0, unexpected: 1, duration: 1000 },
+    suites: [{ specs: [{ title, tests: [{ status: 'unexpected',
+      annotations: ['sdk_anonymous_id', 'sdk_id_v2'].map(type => ({ type, description: 'test' })),
+      results: [{ status: 'failed', error: { message: reason },
+        steps: [{ title: 'Generate 按钮应可用', error: { message: reason } }], attachments: [] }] }] }] }],
+    recheck: { cases: [{ title, finalStatus: 'failed-on-recheck', secondFailure: { reason, step: 'Generate 按钮应可用' },
+      secondArtifact: { title, screenshot: '/should-not-upload.png', video: '/should-not-upload.webm' },
+      secondIdentitySetup: { sdk_anonymous_id: true, sdk_id_v2: true } }] }
+  }));
+  await writeFile(preload, `import {appendFileSync} from 'node:fs'; globalThis.fetch=async(url,init)=>{
+    if(url.includes('/auth/v3/')) return Response.json({code:0,tenant_access_token:'fake'});
+    if(url.endsWith('/chats/oc_mock')) return Response.json({code:0,data:{chat_mode:'group'}});
+    if(url.includes('/im/v1/messages?')) {appendFileSync(${JSON.stringify(log)},init.body+'\\n'); return Response.json({code:0,data:{message_id:'om_fake'}});}
+    appendFileSync(${JSON.stringify(log)},JSON.stringify({unexpected:url})+'\\n'); throw Error('Unexpected API');
+  };`);
+  const child = spawnSync(process.execPath, ['--import', preload, fileURLToPath(new URL('./run-and-notify.mjs', import.meta.url)), '--notification-test'], {
+    cwd: directory, encoding: 'utf8', timeout: 10000,
+    env: { PATH: process.env.PATH, DOTENV_CONFIG_PATH: path.join(directory, 'no-env'),
+      SCHEDULED_TEST_MODE: 'daily', PLAYWRIGHT_RESULTS_FILE: results, GITHUB_RUN_ID: '123', GITHUB_REPOSITORY: 'owner/repo',
+      FEISHU_APP_ID: 'cli_fake', FEISHU_APP_SECRET: 'fake', FEISHU_RECEIVE_ID_TYPE: 'chat_id',
+      FEISHU_RECEIVE_ID: 'oc_mock', FEISHU_FAILURE_MENTIONS_ENABLED: 'true' }
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const messages = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].msg_type, 'interactive');
+  assert.match(messages[0].content, /Generate 按钮应可用/);
+  assert.match(messages[0].content, /复核仍失败/);
+  assert.match(messages[0].content, /sdk_id_v2=test/);
+  assert.match(messages[0].content, /sdk_anonymous_id=test/);
+  assert.match(messages[0].content, /actions\/runs\/123/);
+  assert.doesNotMatch(child.stderr, /上传失败|发送失败/);
+});
