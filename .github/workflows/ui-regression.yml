@@ -76,7 +76,11 @@ jobs:
     runs-on: ubuntu-24.04
     # Budget includes one isolated recheck per failed case; cron is unchanged.
     timeout-minutes: 100
-    env:
+    outputs:
+      blocked: ${{ steps.egress.outputs.blocked }}
+      egress_history: ${{ steps.egress.outputs.egress_history }}
+    env: &regression_env
+      EGRESS_PREVIOUS_JOBS: ${{ toJSON(needs) }}
       # Scheduled runs remain daily; CANVAS_AB_ENABLED adds the separately
       # assigned canvas treatment, never the unrelated membership experiment.
       SCHEDULED_TEST_MODE: ${{ (github.event_name == 'schedule' || inputs.dedupe_key != '') && 'daily' || inputs.mode || 'daily' }}
@@ -116,7 +120,7 @@ jobs:
       # Manual verification only. This is false for regular dispatched runs.
       FEISHU_FAILURE_RECORD_VALIDATION: ${{ inputs.simulate_failure_record || 'false' }}
 
-    steps:
+    steps: &regression_steps
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -141,8 +145,26 @@ jobs:
         if: steps.dedupe.outputs.duplicate == 'false'
         run: npm ci
 
-      - name: Install Chromium and Linux dependencies
+      - name: Check runner IPv4 before business execution
+        id: egress
         if: steps.dedupe.outputs.duplicate == 'false'
+        run: node automation/runner-egress-preflight.mjs
+
+      - name: Save runner allocation evidence
+        if: steps.egress.outputs.egress_history != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-egress-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: test-results/runner-egress-preflight.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Report unavailable runner and stop
+        if: steps.egress.outputs.terminal == 'true'
+        run: node automation/run-and-notify.mjs --runner-egress-blocked
+
+      - name: Install Chromium and Linux dependencies
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         timeout-minutes: 20
         run: |
           for attempt in 1 2; do
@@ -158,7 +180,7 @@ jobs:
           done
 
       - name: Prepare failure-video encoder (file fallback if unavailable)
-        if: steps.dedupe.outputs.duplicate == 'false'
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         continue-on-error: true
         timeout-minutes: 3
         run: |
@@ -170,7 +192,7 @@ jobs:
 
       # Reserve only after setup succeeds, but before any production generation.
       - name: Reserve scheduled slot
-        if: steps.dedupe.outputs.duplicate == 'false' && steps.dedupe.outputs.slot_key != ''
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true' && steps.dedupe.outputs.slot_key != ''
         env:
           SLOT_KEY: ${{ steps.dedupe.outputs.slot_key }}
         run: |
@@ -178,7 +200,7 @@ jobs:
           printf '%s\n' "$SLOT_KEY" > .run-marker/slot.txt
 
       - name: Upload scheduled slot marker
-        if: steps.dedupe.outputs.duplicate == 'false' && steps.dedupe.outputs.slot_key != ''
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true' && steps.dedupe.outputs.slot_key != ''
         uses: actions/upload-artifact@v4
         with:
           name: run-marker-${{ steps.dedupe.outputs.slot_key }}
@@ -188,7 +210,7 @@ jobs:
 
       - name: Run dispatched regression and notify Feishu
         id: regression
-        if: steps.dedupe.outputs.duplicate == 'false'
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         env:
           SHOPIFY_UI_SIGNATURE: ${{ secrets.SHOPIFY_UI_SIGNATURE }}
           SHOPIFY_UI_SIGNATURE_INPUT: ${{ secrets.SHOPIFY_UI_SIGNATURE_INPUT }}
@@ -197,12 +219,12 @@ jobs:
 
       - name: Build lightweight bot evidence
         continue-on-error: true
-        if: always() && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.dedupe.outputs.duplicate == 'false' && (steps.egress.outputs.blocked != 'true' || steps.egress.outputs.terminal == 'true')
         run: node automation/build-diagnostic-bundle.mjs
 
       - name: Upload lightweight bot evidence
         continue-on-error: true
-        if: always() && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.dedupe.outputs.duplicate == 'false' && (steps.egress.outputs.blocked != 'true' || steps.egress.outputs.terminal == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: ui-diagnostics-${{ github.run_id }}
@@ -211,7 +233,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload Playwright report and failure evidence
-        if: always() && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.dedupe.outputs.duplicate == 'false' && (steps.egress.outputs.blocked != 'true' || steps.egress.outputs.terminal == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: ui-regression-${{ github.run_id }}
@@ -222,7 +244,7 @@ jobs:
           retention-days: 14
 
       - name: Upload failure videos for Feishu bot
-        if: failure() && steps.dedupe.outputs.duplicate == 'false'
+        if: failure() && steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ui-failure-videos-${{ github.run_id }}
@@ -232,7 +254,7 @@ jobs:
           compression-level: 0
 
       - name: Record processed Feishu event
-        if: always() && steps.regression.outcome != 'skipped' && steps.regression.outcome != '' && steps.dedupe.outputs.safe_event_id != '' && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.regression.outcome != 'skipped' && steps.regression.outcome != '' && steps.dedupe.outputs.safe_event_id != '' && steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         env:
           FEISHU_EVENT_ID: ${{ steps.dedupe.outputs.safe_event_id }}
         run: |
@@ -241,9 +263,33 @@ jobs:
           printf '%s\n' "$SAFE_EVENT_ID" > .feishu-event-marker/event-id.txt
 
       - name: Upload Feishu event marker
-        if: always() && steps.regression.outcome != 'skipped' && steps.regression.outcome != '' && steps.dedupe.outputs.safe_event_id != '' && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.regression.outcome != 'skipped' && steps.regression.outcome != '' && steps.dedupe.outputs.safe_event_id != '' && steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: feishu-event-${{ steps.dedupe.outputs.safe_event_id }}
           path: .feishu-event-marker/event-id.txt
           retention-days: 14
+
+  regression_retry_1:
+    name: Chromium UI regression / runner replacement 1
+    needs: regression
+    if: ${{ !cancelled() && needs.regression.result == 'success' && needs.regression.outputs.blocked == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      blocked: ${{ steps.egress.outputs.blocked }}
+      egress_history: ${{ steps.egress.outputs.egress_history }}
+    env: *regression_env
+    steps: *regression_steps
+
+  regression_retry_2:
+    name: Chromium UI regression / runner replacement 2
+    needs: regression_retry_1
+    if: ${{ !cancelled() && needs.regression_retry_1.result == 'success' && needs.regression_retry_1.outputs.blocked == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      blocked: ${{ steps.egress.outputs.blocked }}
+      egress_history: ${{ steps.egress.outputs.egress_history }}
+    env: *regression_env
+    steps: *regression_steps

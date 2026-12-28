@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { readFile, writeFile } from 'node:fs/promises';
 
 const sources = ['https://api64.ipify.org', 'https://checkip.amazonaws.com'];
+const ipv4Sources = ['https://api.ipify.org', 'https://checkip.amazonaws.com'];
 export const EGRESS_CAVEAT = '运行机器出口探测值，非网站实收客户端IP；IPv4/IPv6、代理及目标路由可能不同，以网关日志为准。';
 const publicIP = value => {
   if (typeof value !== 'string' || value.length > 45 || !isIP(value)) return null;
@@ -17,10 +18,10 @@ const publicIP = value => {
 // Node fetch never receives browser cookies, Shopify signatures or auth headers.
 // Header and body reads share a deadline; failures never change test verdicts.
 export async function collectRunEgress({ phase = 'initial', caseId = null, env = process.env,
-  fetchImpl = globalThis.fetch, timeoutMs = 2000 } = {}) {
+  fetchImpl = globalThis.fetch, timeoutMs = 2000, preferIPv4 = false } = {}) {
   const row = { phase, caseId, runId: env.GITHUB_RUN_ID ?? null, runAttempt: env.GITHUB_RUN_ATTEMPT ?? null,
     capturedAt: new Date().toISOString(), status: 'unavailable', ip: null, source: null };
-  for (const source of sources) {
+  for (const source of preferIPv4 ? ipv4Sources : sources) {
     const controller = new AbortController();
     let timer;
     try {
@@ -29,7 +30,7 @@ export async function collectRunEgress({ phase = 'initial', caseId = null, env =
           const response = await fetchImpl(source, { signal: controller.signal, redirect: 'error' });
           if (!response.ok) throw new Error('HTTP');
           const value = publicIP((await response.text()).trim());
-          if (!value) throw new Error('Invalid IP');
+          if (!value || (preferIPv4 && isIP(value) !== 4)) throw new Error('Invalid IP');
           return value;
         })(),
         new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('Timeout')); }, timeoutMs); })
@@ -52,7 +53,7 @@ export function sanitizeRunEgress(rows) {
       capturedAt: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(row?.capturedAt ?? '') ? row.capturedAt : null,
       status: ip && row.status === 'observed' ? 'observed' : 'unavailable',
       ip: row?.status === 'observed' ? ip : null,
-      source: sources.includes(row?.source) ? row.source : null };
+      source: [...sources, ...ipv4Sources].includes(row?.source) ? row.source : null };
   });
 }
 

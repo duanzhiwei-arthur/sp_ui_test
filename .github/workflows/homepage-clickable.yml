@@ -23,7 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     # Leave room for one complete TC-001 recheck and result delivery.
     timeout-minutes: 40
-    env:
+    outputs:
+      blocked: ${{ steps.egress.outputs.blocked }}
+      egress_history: ${{ steps.egress.outputs.egress_history }}
+    env: &audit_env
+      EGRESS_PREVIOUS_JOBS: ${{ toJSON(needs) }}
       SCHEDULED_TEST_MODE: homepage-clickable
       DISPATCH_DEDUPE_KEY: ${{ inputs.dedupe_key || '' }}
       BASE_URL: https://jujubit.ai
@@ -44,7 +48,7 @@ jobs:
       FEISHU_SOLUTION_LIBRARY_ROOT: ''
       FEISHU_FAILURE_RECORD_VALIDATION: 'false'
 
-    steps:
+    steps: &audit_steps
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -68,12 +72,30 @@ jobs:
         if: steps.dedupe.outputs.duplicate == 'false'
         run: npm ci
 
-      - name: Install Chromium and Linux dependencies
+      - name: Check runner IPv4 before business execution
+        id: egress
         if: steps.dedupe.outputs.duplicate == 'false'
+        run: node automation/runner-egress-preflight.mjs
+
+      - name: Save runner allocation evidence
+        if: steps.egress.outputs.egress_history != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-egress-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: test-results/runner-egress-preflight.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Report unavailable runner and stop
+        if: steps.egress.outputs.terminal == 'true'
+        run: node automation/run-and-notify.mjs --runner-egress-blocked
+
+      - name: Install Chromium and Linux dependencies
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Prepare failure-video encoder (file fallback if unavailable)
-        if: steps.dedupe.outputs.duplicate == 'false'
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         continue-on-error: true
         timeout-minutes: 3
         run: |
@@ -84,7 +106,7 @@ jobs:
           ffmpeg -version
 
       - name: Reserve daily TC-001 slot
-        if: steps.dedupe.outputs.duplicate == 'false' && steps.dedupe.outputs.slot_key != ''
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true' && steps.dedupe.outputs.slot_key != ''
         env:
           SLOT_KEY: ${{ steps.dedupe.outputs.slot_key }}
         run: |
@@ -92,7 +114,7 @@ jobs:
           printf '%s\n' "$SLOT_KEY" > .run-marker/slot.txt
 
       - name: Upload daily TC-001 marker
-        if: steps.dedupe.outputs.duplicate == 'false' && steps.dedupe.outputs.slot_key != ''
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true' && steps.dedupe.outputs.slot_key != ''
         uses: actions/upload-artifact@v4
         with:
           name: run-marker-${{ steps.dedupe.outputs.slot_key }}
@@ -101,7 +123,7 @@ jobs:
           if-no-files-found: error
 
       - name: Run TC-001 and notify Feishu
-        if: steps.dedupe.outputs.duplicate == 'false'
+        if: steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         env:
           SHOPIFY_UI_SIGNATURE: ${{ secrets.SHOPIFY_UI_SIGNATURE }}
           SHOPIFY_UI_SIGNATURE_INPUT: ${{ secrets.SHOPIFY_UI_SIGNATURE_INPUT }}
@@ -110,12 +132,12 @@ jobs:
 
       - name: Build lightweight bot evidence
         continue-on-error: true
-        if: always() && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.dedupe.outputs.duplicate == 'false' && (steps.egress.outputs.blocked != 'true' || steps.egress.outputs.terminal == 'true')
         run: node automation/build-diagnostic-bundle.mjs
 
       - name: Upload lightweight bot evidence
         continue-on-error: true
-        if: always() && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.dedupe.outputs.duplicate == 'false' && (steps.egress.outputs.blocked != 'true' || steps.egress.outputs.terminal == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: ui-diagnostics-${{ github.run_id }}
@@ -124,7 +146,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload Playwright report and evidence
-        if: always() && steps.dedupe.outputs.duplicate == 'false'
+        if: always() && steps.dedupe.outputs.duplicate == 'false' && (steps.egress.outputs.blocked != 'true' || steps.egress.outputs.terminal == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: homepage-clickable-${{ github.run_id }}
@@ -135,7 +157,7 @@ jobs:
           retention-days: 14
 
       - name: Upload TC-001 failure videos
-        if: failure() && steps.dedupe.outputs.duplicate == 'false'
+        if: failure() && steps.dedupe.outputs.duplicate == 'false' && steps.egress.outputs.allowed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ui-failure-videos-${{ github.run_id }}
@@ -143,3 +165,27 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           compression-level: 0
+
+  audit_retry_1:
+    name: TC-001 homepage clickable audit / runner replacement 1
+    needs: audit
+    if: ${{ !cancelled() && needs.audit.result == 'success' && needs.audit.outputs.blocked == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      blocked: ${{ steps.egress.outputs.blocked }}
+      egress_history: ${{ steps.egress.outputs.egress_history }}
+    env: *audit_env
+    steps: *audit_steps
+
+  audit_retry_2:
+    name: TC-001 homepage clickable audit / runner replacement 2
+    needs: audit_retry_1
+    if: ${{ !cancelled() && needs.audit_retry_1.result == 'success' && needs.audit_retry_1.outputs.blocked == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      blocked: ${{ steps.egress.outputs.blocked }}
+      egress_history: ${{ steps.egress.outputs.egress_history }}
+    env: *audit_env
+    steps: *audit_steps

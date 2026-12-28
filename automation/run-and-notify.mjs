@@ -21,6 +21,7 @@ import { failureCategory, failureCategoryLabel } from './failure-category.mjs';
 import { gaCookieRows } from './ga-cookie.mjs';
 import { collectIdentitySetup, withIdentitySetup } from './identity-card.mjs';
 import { collectFailureIds, withFailureIds } from './failure-ids.mjs';
+import { readRunnerPreflight, withRunnerPreflight, buildRunnerBlockedCard } from './runner-egress-preflight.mjs';
 import { collectRunEgress, formatRunEgress, withRunEgress, persistRunEgress } from './run-egress.mjs';
 import { deliverFailureVideo } from './failure-video-delivery.mjs';
 import { finalSummary, finalExitCode, mergeRecheckResult, recheckArgs, recheckMessage, recheckableCases } from './failure-recheck.mjs';
@@ -30,6 +31,7 @@ const testResultsDir = path.join(projectRoot, 'test-results');
 const resultsFile = process.env.PLAYWRIGHT_RESULTS_FILE
   ? path.resolve(process.env.PLAYWRIGHT_RESULTS_FILE)
   : path.join(projectRoot, 'test-results', 'results.json');
+const runnerPreflight = await readRunnerPreflight(path.join(path.dirname(resultsFile), 'runner-egress-preflight.json'));
 const reportFile = path.join(projectRoot, 'playwright-report', 'index.html');
 const requestedMode = (process.env.SCHEDULED_TEST_MODE ?? 'safe').trim().toLowerCase();
 const mode = requestedMode === 'homepage-clickable'
@@ -65,7 +67,13 @@ if (mode === 'experiment' && !selectedExperiment) {
   throw new Error(`未配置实验 ${experimentKey || '(空)'}；可选实验：${available.join('、')}`);
 }
 
-if (process.argv.includes('--execution-record-preview') || process.argv.includes('--execution-record-test')) {
+if (process.argv.includes('--runner-egress-blocked')) {
+  const card = buildRunnerBlockedCard(runnerPreflight, buildGitHubRunUrl());
+  await writeFile(resultsFile, JSON.stringify({ suites: [], errors: [{ message: card.body.elements[0].content }], runnerPreflight }));
+  try {
+    await sendFeishuNotification(card.body.elements[0].content, [], card, false);
+  } finally { process.exitCode = 1; }
+} else if (process.argv.includes('--execution-record-preview') || process.argv.includes('--execution-record-test')) {
   const finishedAt = new Date();
   const summary = await loadSummary();
   const durationMs = summary.stats?.duration ?? 0;
@@ -166,6 +174,12 @@ if (process.argv.includes('--execution-record-preview') || process.argv.includes
 
   let summary = await loadSummary();
   summary.runEgress = runEgress;
+  if (runnerPreflight) {
+    try {
+      const report = JSON.parse(await readFile(resultsFile, 'utf8'));
+      await writeFile(resultsFile, JSON.stringify({ ...report, runnerPreflight }));
+    } catch { console.warn('[runner-egress] 出口预检记录未写入结果报告，已保存独立证据。'); }
+  }
   if (!await persistRunEgress(resultsFile, runEgress)) console.warn('[egress] 报告写入失败，日志与通知仍保留探测结果。');
   if (canvasSuite) {
     if (!(selectedIds ? completeSelectedScope(summary.caseResults, selectedIds) : (canvasAll ? hasCompleteAllScope : hasCompleteCanvasScope)(summary.caseResults)) || summary.caseResults.some(row => row.status === 'skipped')) {
@@ -302,6 +316,7 @@ async function readSummary(file) {
     caseResults,
     recheck: report.recheck,
     runEgress: report.runEgress,
+    runnerPreflight: report.runnerPreflight ?? runnerPreflight,
     readError: null
   });
 }
@@ -584,7 +599,7 @@ function loadExperimentCommandRegistry() {
 }
 
 function buildResultCard({ testExitCode, mode, startedAt, finishedAt, summary }) {
-  return withFailureIds(withIdentitySetup(withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress), summary), summary);
+  return withRunnerPreflight(withFailureIds(withIdentitySetup(withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress), summary), summary), summary.runnerPreflight);
 }
 
 function buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }) {
@@ -1446,7 +1461,7 @@ async function sendFeishuNotification(text, failureArtifacts, card, mentionAllOn
 
   if (mentionAllOnFailure) {
     const policy = groupFailurePolicy(summary);
-    card = withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary);
+    card = withRunnerPreflight(withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary), summary.runnerPreflight);
   }
   await sendWebhookMessage(text, card);
 }
@@ -1479,7 +1494,7 @@ async function sendAppNotification(config, text, failureArtifacts, card, mention
     if (['group', 'topic'].includes(chat.data?.chat_mode)) {
       const policy = groupFailurePolicy(summary);
       mentionAllOnFailure = policy.alert;
-      card = withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary);
+      card = withRunnerPreflight(withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary), summary.runnerPreflight);
       const allowed = new Set(policy.reportable.map(row => row.title));
       failureArtifacts = failureArtifacts.filter(row => allowed.has(row.title));
     }
