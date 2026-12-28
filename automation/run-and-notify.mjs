@@ -20,6 +20,7 @@ import { CANVAS_CASE_IDS, CANVAS_MAX_GENERATIONS_PER_RUN, hasCompleteCanvasScope
 import { failureCategory, failureCategoryLabel } from './failure-category.mjs';
 import { gaCookieRows } from './ga-cookie.mjs';
 import { collectIdentitySetup, withIdentitySetup } from './identity-card.mjs';
+import { collectFailureIds, withFailureIds } from './failure-ids.mjs';
 import { collectRunEgress, formatRunEgress, withRunEgress, persistRunEgress } from './run-egress.mjs';
 import { deliverFailureVideo } from './failure-video-delivery.mjs';
 import { finalSummary, finalExitCode, mergeRecheckResult, recheckArgs, recheckMessage, recheckableCases } from './failure-recheck.mjs';
@@ -349,12 +350,14 @@ async function collectFailures(suite, failures, failureArtifacts, failureDetails
       const reason = normalizeFailureReason(failedResults.at(-1)?.error?.message ?? (
         caseStatus === 'flaky' ? '用例首次执行失败，重试后通过（Playwright flaky）。' : undefined
       ));
+      const generationEvidence = await collectGenerationEvidence(failedResults.at(-1), projectRoot);
       failureDetails.push({
         title: spec.title,
         reason,
         step: failedStepTitle(failedResults.at(-1)?.steps),
         category: failureCategory(reason),
-        generationEvidence: await collectGenerationEvidence(failedResults.at(-1), projectRoot),
+        generationEvidence,
+        failureIds: collectFailureIds(failedResults.at(-1), generationEvidence),
         analysis: analyzeFailureReason(spec.title, reason)
       });
     }
@@ -581,7 +584,7 @@ function loadExperimentCommandRegistry() {
 }
 
 function buildResultCard({ testExitCode, mode, startedAt, finishedAt, summary }) {
-  return withIdentitySetup(withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress), summary);
+  return withFailureIds(withIdentitySetup(withRunEgress(buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }), summary.runEgress), summary), summary);
 }
 
 function buildResultCardBody({ testExitCode, mode, startedAt, finishedAt, summary }) {
@@ -1443,7 +1446,7 @@ async function sendFeishuNotification(text, failureArtifacts, card, mentionAllOn
 
   if (mentionAllOnFailure) {
     const policy = groupFailurePolicy(summary);
-    card = withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary);
+    card = withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary);
   }
   await sendWebhookMessage(text, card);
 }
@@ -1476,7 +1479,7 @@ async function sendAppNotification(config, text, failureArtifacts, card, mention
     if (['group', 'topic'].includes(chat.data?.chat_mode)) {
       const policy = groupFailurePolicy(summary);
       mentionAllOnFailure = policy.alert;
-      card = withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary);
+      card = withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary);
       const allowed = new Set(policy.reportable.map(row => row.title));
       failureArtifacts = failureArtifacts.filter(row => allowed.has(row.title));
     }

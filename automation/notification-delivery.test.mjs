@@ -127,7 +127,8 @@ test('断言失败实际发送卡片并保留SDK值与步骤，启用提醒时�
       annotations: ['sdk_anonymous_id', 'sdk_id_v2'].map(type => ({ type, description: 'test' })),
       results: [{ status: 'failed', error: { message: reason },
         steps: [{ title: 'Generate 按钮应可用', error: { message: reason } }], attachments: [] }] }] }] }],
-    recheck: { cases: [{ title, finalStatus: 'failed-on-recheck', secondFailure: { reason, step: 'Generate 按钮应可用' },
+    recheck: { cases: [{ title, finalStatus: 'failed-on-recheck', secondFailure: { reason, step: 'Generate 按钮应可用', failureIds: { taskIds: ['task-recheck'], traceIds: ['trace-recheck'] } },
+      firstFailure: { reason, failureIds: { taskIds: ['task-initial'], traceIds: ['trace-initial'] } },
       secondArtifact: { title, screenshot: '/should-not-upload.png', video: '/should-not-upload.webm' },
       secondIdentitySetup: { sdk_anonymous_id: true, sdk_id_v2: true } }] }
   }));
@@ -150,6 +151,11 @@ test('断言失败实际发送卡片并保留SDK值与步骤，启用提醒时�
   assert.equal(messages[0].msg_type, 'interactive');
   assert.match(messages[0].content, /Generate 按钮应可用/);
   assert.match(messages[0].content, /复核仍失败/);
+  const sections = JSON.parse(messages[0].content).body.elements;
+  assert.match(sections[0].content, /task-initial/);
+  assert.match(sections[0].content, /trace-initial/);
+  assert.match(sections[1].content, /task-recheck/);
+  assert.match(sections[1].content, /trace-recheck/);
   assert.match(messages[0].content, /sdk_id_v2=test/);
   assert.match(messages[0].content, /sdk_anonymous_id=test/);
   assert.match(messages[0].content, /actions\/runs\/123/);
