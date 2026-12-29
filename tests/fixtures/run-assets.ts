@@ -174,15 +174,20 @@ export class RunAssets {
     await expect.poll(() => this.assets.size, { timeout, message: '[ASSET_OWNERSHIP] 等待本次生成响应提供唯一Asset ID，不重复生成' }).toBe(1);
     return [...this.assets.values()][0];
   }
-  async authorizeDelete(assetId: string) {
-    const asset = this.assets.get(assetId);
-    if (!asset || asset.deleted) throw Error('[ASSET_OWNERSHIP] 无法确认本轮资产，拒绝删除');
+  // Install before opening History confirmation. No DELETE is allowed until confirmation.
+  async guardDeletes() {
     if (this.page.context().serviceWorkers().length) throw Error('[ASSET_OWNERSHIP] 存在Service Worker，无法保证删除出站拦截，拒绝删除');
-    this.deleteBlocked = false; this.armedDelete = assetId;
     if (!this.guarding) {
       await this.page.route('**/apps/ai/activity/assets/**', this.deleteGuard);
       this.guarding = true;
     }
+  }
+  async authorizeDelete(assetId: string) {
+    const asset = this.assets.get(assetId);
+    if (!asset || asset.deleted) throw Error('[ASSET_OWNERSHIP] 无法确认本轮资产，拒绝删除');
+    await this.guardDeletes();
+    if (this.deleteBlocked) throw Error('[ASSET_OWNERSHIP] 确认前已拦截删除请求，拒绝再次删除');
+    this.armedDelete = assetId;
   }
   cancelDelete() { this.armedDelete = undefined; }
   wasDeleteBlocked() { return this.deleteBlocked; }

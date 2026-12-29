@@ -498,7 +498,7 @@ export class CreatePage {
     await expect(record, '[ASSET_OWNERSHIP] History必须唯一映射本轮生成图片').toHaveCount(1);
     const latestDeleteButton = record.getByRole('button', { name: 'delete record', exact: true });
     await expect(latestDeleteButton).toBeVisible();
-    await assets.authorizeDelete(owned.assetId);
+    await assets.guardDeletes();
     const origin = new URL(this.page.url()).origin;
     let dialogSeen = false, dialogError: unknown;
     const dialogs: Promise<void>[] = [];
@@ -508,7 +508,8 @@ export class CreatePage {
           expect(dialogSeen, '删除操作只能确认一次').toBe(false);
           dialogSeen = true;
           expect(dialog.type()).toBe('confirm');
-          expect(dialog.message()).toContain('Delete this history record?');
+          expect(dialog.message()).toBe('Delete this history record?');
+          await assets.authorizeDelete(owned.assetId);
           await dialog.accept();
         } catch (error) {
           dialogError = error;
@@ -520,10 +521,20 @@ export class CreatePage {
     this.page.on('dialog', onDialog);
     try {
       const response = await actionResponse(this.page, async () => {
+        // Legacy window.confirm runs synchronously during the card click.
         await this.click(latestDeleteButton);
+        this.page.off('dialog', onDialog);
         await Promise.all(dialogs);
         if (dialogError) throw dialogError;
-        expect(dialogSeen, '删除本次资产应出现确认弹窗').toBe(true);
+        if (!dialogSeen) {
+          // The current History dialog is mounted under document.body, outside the card.
+          const confirmation = this.page.getByRole('dialog', { name: /^Delete this design\s*\?$/i });
+          await expect(confirmation, '删除本次资产应出现 History 确认弹窗').toBeVisible();
+          const confirmDelete = confirmation.getByRole('button', { name: 'Delete', exact: true });
+          await expect(confirmDelete).toBeEnabled();
+          await assets.authorizeDelete(owned.assetId);
+          await confirmDelete.click();
+        }
         expect(assets.wasDeleteBlocked(), '[ASSET_OWNERSHIP] 删除请求被安全保护拦截，见run-assets').toBe(false);
       }, r => r.method() === 'DELETE' && new URL(r.url()).origin === origin
         && new URL(r.url()).pathname === `/apps/ai/activity/assets/${owned.assetId}`, { label: '删除本轮History资产' });

@@ -21,7 +21,31 @@ test.beforeAll(async () => {
     const wrongDelete=url.pathname==='/wrong-delete';
     res.setHeader('Content-Type','text/html');res.end(`<section><div>History (2)</div>
       <article><img src="https://fixture.invalid/old.png"><button aria-label="delete record">old</button></article>
-      <article id="owned"><img src="https://fixture.invalid/new.png"><button aria-label="delete record" onclick="if(confirm('Delete this history record?'))fetch('/apps/ai/activity/assets/${wrongDelete?'old':'asset-new'}',{method:'DELETE'}).then(r=>{if(r.ok){document.querySelector('#owned').remove();document.querySelector('section div').textContent='History (1)'}}).catch(()=>{})">new</button></article></section>
+      <article id="owned"><img src="https://fixture.invalid/new.png"><button aria-label="delete record" onclick="openDelete()">new</button></article></section>
+      <button onclick="throw Error('outside confirmation')">Delete</button>
+      <dialog aria-labelledby="history-delete-title">
+        <h2 id="history-delete-title">Delete this design ?</h2>
+        <p>This action can't be undone.</p>
+        <button onclick="this.closest('dialog').close(); removeAsset()">Delete</button>
+        <button autofocus onclick="this.closest('dialog').close()">Keep</button>
+      </dialog>
+      <script>
+        function openDelete() {
+          if (location.pathname === '/legacy') {
+            if (confirm('Delete this history record?')) removeAsset();
+          } else {
+            setTimeout(() => document.querySelector('dialog').showModal(), 80);
+          }
+        }
+        function removeAsset() {
+          return fetch('/apps/ai/activity/assets/${wrongDelete?'old':'asset-new'}', {method:'DELETE'}).then(r => {
+            if (r.ok) {
+              document.querySelector('#owned').remove();
+              document.querySelector('section div').textContent = 'History (1)';
+            }
+          }).catch(() => {});
+        }
+      </script>
       <button id="generate" onclick="fetch('/apps/ai/activity/tasks',{method:'POST'}).then(r=>r.text()).then(()=>document.querySelector('#state').textContent='generated')">Generate</button>
       <button id="add" onclick="fetch('/cart/add.js',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})">Add</button><p id="state"></p>`);
   });
@@ -50,6 +74,33 @@ test('未点击生成及新会话不得继承旧资产',async({page})=>{
 });
 test('History顺序变化只删除本轮映射卡片，不删除第一条旧记录',async({page})=>{
   const tracker=await generate(page);try{await new CreatePage(page).deleteLatestHistoryRecord(1);expect(deletes).toEqual(['/apps/ai/activity/assets/asset-new']);expect(await page.locator('article').innerText()).toBe('old');expect(tracker.snapshot().assets[0].deleted).toBe(true);}finally{await tracker.dispose();}
+});
+test('旧版 History 原生确认仍只删除本轮资产一次', async ({ page }) => {
+  const tracker = await generate(page, '/legacy');
+  try {
+    await new CreatePage(page).deleteLatestHistoryRecord(1);
+    expect(deletes).toEqual(['/apps/ai/activity/assets/asset-new']);
+    expect(page.listenerCount('dialog')).toBe(0);
+  } finally { await tracker.dispose(); }
+});
+test('其他弹窗中的同名 Delete 按钮不能确认 History 删除', async ({ page }) => {
+  const tracker = await generate(page);
+  try {
+    await page.locator('#history-delete-title').evaluate(el => el.textContent = 'Delete your account?');
+    await expect(new CreatePage(page).deleteLatestHistoryRecord(1)).rejects.toThrow(/History 确认弹窗/);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(deletes).toEqual([]);
+    expect(page.listenerCount('dialog')).toBe(0);
+  } finally { await tracker.dispose(); }
+});
+test('未显示确认弹窗就发起的 DELETE 被拦截，之后不补发', async ({ page }) => {
+  const tracker = await generate(page);
+  try {
+    await page.locator('#owned button').evaluate(el => el.setAttribute('onclick', 'removeAsset().then(openDelete)'));
+    await expect(new CreatePage(page).deleteLatestHistoryRecord(1)).rejects.toThrow(/确认前已拦截/);
+    expect(tracker.wasDeleteBlocked()).toBe(true);
+    expect(deletes).toEqual([]);
+  } finally { await tracker.dispose(); }
 });
 test('删除按钮慢于旧30秒预算仍只删除本轮资产，不提前撤销授权',async({page})=>{
  test.setTimeout(50_000);
