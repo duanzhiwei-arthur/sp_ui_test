@@ -1495,8 +1495,7 @@ async function sendAppNotification(config, text, failureArtifacts, card, mention
       const policy = groupFailurePolicy(summary);
       mentionAllOnFailure = policy.alert;
       card = withRunnerPreflight(withFailureIds(withIdentitySetup(withRunEgress(buildGroupFailureCard(summary, policy, buildGitHubRunUrl()), summary.runEgress), summary), summary), summary.runnerPreflight);
-      const allowed = new Set(policy.reportable.map(row => row.title));
-      failureArtifacts = failureArtifacts.filter(row => allowed.has(row.title));
+      failureArtifacts = failureArtifacts.filter(row => policy.videoTitles.has(row.title));
     }
   }
   const preparedArtifacts = [];

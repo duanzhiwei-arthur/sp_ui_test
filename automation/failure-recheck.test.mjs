@@ -129,6 +129,9 @@ test('recovered case suppresses failure alert but keeps first evidence, persiste
   assert.equal(final.failureDetails.length,1);
   assert.match(final.failureDetails[0].reason,/first timeout.*second timeout/);
   assert.equal(final.failureArtifacts[0].video,'second.webm');
+  const missingVideo = mergeRecheckResult(first, { caseResults: cases,
+    failureArtifacts: cases.map(c => ({ title: c.title, screenshot: 'second.png', video: null })) }, cases);
+  assert.deepEqual(finalSummary(missingVideo).failureArtifacts, first.failureArtifacts);
   assert.equal(final.stats.expected,1);
   assert.equal(finalExitCode(final,1),1);
   assert.equal(first.caseResults[0].status,'failed');

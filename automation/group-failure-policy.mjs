@@ -36,7 +36,11 @@ export function groupFailurePolicy(summary = {}) {
     return { title: row.title, reason, step: review?.secondFailure?.step || detail?.step || review?.firstFailure?.step, kinds: reportable.length ? reportable : ['断言或交互检查异常'], quiet: reportable.length === 0 };
   });
   const evidenceGap = Boolean(summary.readError || summary.reportErrors?.length || !summary.caseResults?.length);
-  return { rows, reportable: rows.filter(row => !row.quiet),
+  // Keep existing alert attachments and also send every confirmed repeat failure.
+  const repeated = new Set((summary.recheck?.cases ?? [])
+    .filter(review => review.finalStatus === 'failed-on-recheck').map(review => review.title));
+  const videoTitles = new Set(rows.filter(row => !row.quiet || repeated.has(row.title)).map(row => row.title));
+  return { rows, reportable: rows.filter(row => !row.quiet), videoTitles,
     alert: evidenceGap || rows.some(row => !row.quiet), evidenceGap };
 }
 

@@ -32,7 +32,7 @@ test('mixed failures and first-attempt challenge are not swallowed by a later as
   assert.match(JSON.stringify(card), /cookieValue=GA1.1.1.2/);
 });
 
-test('简短卡片展示断言步骤及链接，混合失败全部可见并仅为详细异常附录像', () => {
+test('简短卡片保留步骤和链接，混合失败分开选择提醒与录屏', () => {
   const input = summary('expect(locator).toBeEnabled() failed');
   input.failureDetails[0].step = '返回 Create 后检查 Generate 可用';
   const quiet = groupFailurePolicy(input);
@@ -44,7 +44,10 @@ test('简短卡片展示断言步骤及链接，混合失败全部可见并仅�
   assert.match(JSON.stringify(card), /https:\/\/github.com\/run/);
   input.caseResults.push({ title: 'TC-03: 生成', status: 'failed' });
   input.failureDetails.push({ title: 'TC-03: 生成', reason: '[GENERATION_FAILED]' });
+  assert.equal(quiet.videoTitles.size, 0);
+  input.recheck = { cases: input.caseResults.map(row => ({ title: row.title, finalStatus: 'failed-on-recheck' })) };
   const mixed = groupFailurePolicy(input);
+  assert.deepEqual([...mixed.videoTitles], ['TC-00: test', 'TC-03: 生成']);
   assert.equal(mixed.alert, true);
   assert.deepEqual(mixed.reportable.map(row => row.title), ['TC-03: 生成']);
   const mixedCard = JSON.stringify(buildGroupFailureCard(input, mixed, 'https://github.com/run'));

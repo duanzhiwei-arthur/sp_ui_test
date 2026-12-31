@@ -55,8 +55,12 @@ export function finalSummary(summary) {
   });
   return { ...summary, caseResults: cases, failureDetails: details,
     failures: (summary.failures ?? []).filter(title => !recovered.has(title)),
-    failureArtifacts: (summary.failureArtifacts ?? []).filter(item => !recovered.has(item.title)).map(item =>
-      summary.recheck.cases.find(row => row.title === item.title)?.secondArtifact ?? item),
+    failureArtifacts: (summary.failureArtifacts ?? []).filter(item => !recovered.has(item.title)).map(item => {
+      const review = summary.recheck.cases.find(row => row.title === item.title);
+      // Keep the cover and video from the same attempt.
+      if (review?.finalStatus === 'failed-on-recheck' && !review.secondArtifact?.video && item.video) return item;
+      return review?.secondArtifact ?? item;
+    }),
     stats: { ...summary.stats, expected: cases.filter(item => item.status === 'passed').length,
       unexpected: cases.filter(item => ['failed', 'unknown'].includes(item.status)).length,
       flaky: cases.filter(item => item.status === 'flaky').length, skipped: cases.filter(item => item.status === 'skipped').length }

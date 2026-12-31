@@ -114,12 +114,14 @@ for (const [mode, reason, shouldSend] of [['group', 'Error: expect(locator).toBe
   });
 }
 
-test('断言失败实际发送卡片并保留SDK值与步骤，启用提醒时仍跳过@和录像上传', async () => {
+test('断言复核仍失败时发卡片和复核录屏，保留 SDK 和步骤，不发 @', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'quiet-result-'));
   const results = path.join(directory, 'results.json');
   const log = path.join(directory, 'messages.jsonl');
   const preload = path.join(directory, 'mock.mjs');
   const title = 'TC-04: 返回 Create';
+  const video = path.join(directory, 'recheck.webm');
+  await writeFile(video, 'mock recording');
   const reason = 'expect(locator).toBeEnabled() failed';
   await writeFile(log, '');
   await writeFile(results, JSON.stringify({ stats: { expected: 0, unexpected: 1, duration: 1000 },
@@ -129,12 +131,14 @@ test('断言失败实际发送卡片并保留SDK值与步骤，启用提醒时�
         steps: [{ title: 'Generate 按钮应可用', error: { message: reason } }], attachments: [] }] }] }] }],
     recheck: { cases: [{ title, finalStatus: 'failed-on-recheck', secondFailure: { reason, step: 'Generate 按钮应可用', failureIds: { taskIds: ['task-recheck'], traceIds: ['trace-recheck'] } },
       firstFailure: { reason, failureIds: { taskIds: ['task-initial'], traceIds: ['trace-initial'] } },
-      secondArtifact: { title, screenshot: '/should-not-upload.png', video: '/should-not-upload.webm' },
+      secondArtifact: { title, video },
       secondIdentitySetup: { sdk_anonymous_id: true, sdk_id_v2: true } }] }
   }));
   await writeFile(preload, `import {appendFileSync} from 'node:fs'; globalThis.fetch=async(url,init)=>{
     if(url.includes('/auth/v3/')) return Response.json({code:0,tenant_access_token:'fake'});
     if(url.endsWith('/chats/oc_mock')) return Response.json({code:0,data:{chat_mode:'group'}});
+    if(url.endsWith('/im/v1/files') && init.body.get('file_type')==='stream' && init.body.get('file_name')==='recheck.webm')
+      return Response.json({code:0,data:{file_key:'mock-recheck-video'}});
     if(url.includes('/im/v1/messages?')) {appendFileSync(${JSON.stringify(log)},init.body+'\\n'); return Response.json({code:0,data:{message_id:'om_fake'}});}
     appendFileSync(${JSON.stringify(log)},JSON.stringify({unexpected:url})+'\\n'); throw Error('Unexpected API');
   };`);
@@ -143,12 +147,13 @@ test('断言失败实际发送卡片并保留SDK值与步骤，启用提醒时�
     env: { PATH: process.env.PATH, DOTENV_CONFIG_PATH: path.join(directory, 'no-env'),
       SCHEDULED_TEST_MODE: 'daily', PLAYWRIGHT_RESULTS_FILE: results, GITHUB_RUN_ID: '123', GITHUB_REPOSITORY: 'owner/repo',
       FEISHU_APP_ID: 'cli_fake', FEISHU_APP_SECRET: 'fake', FEISHU_RECEIVE_ID_TYPE: 'chat_id',
-      FEISHU_RECEIVE_ID: 'oc_mock', FEISHU_FAILURE_MENTIONS_ENABLED: 'true' }
+      FEISHU_RECEIVE_ID: 'oc_mock', FEISHU_FAILURE_MENTIONS_ENABLED: 'true',
+      FFMPEG_PATH: path.join(directory, 'no-ffmpeg') }
   });
   assert.equal(child.status, 0, child.stderr);
   const messages = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(messages.length, 1);
-  assert.equal(messages[0].msg_type, 'interactive');
+  assert.deepEqual(messages.map(row => row.msg_type), ['interactive', 'file']);
+  assert.equal(JSON.parse(messages[1].content).file_key, 'mock-recheck-video');
   assert.match(messages[0].content, /Generate 按钮应可用/);
   assert.match(messages[0].content, /复核仍失败/);
   const sections = JSON.parse(messages[0].content).body.elements;
