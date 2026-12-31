@@ -50,10 +50,13 @@ test('notification entry point renders identities on successful, recovered, fail
     for (const kind of ['passed', 'recovered', 'failed', 'canvas']) {
       const failed = ['recovered', 'failed'].includes(kind);
       const title = kind === 'canvas' ? 'EXP-TC-01: 新画板' : 'TC-03: generation';
+      const egress = { phase: 'initial', status: 'observed', ip: '8.8.8.8' };
       const report = {
+        runEgress: [egress], runnerPreflight: { rows: [egress] },
         stats: { expected: failed ? 0 : 1, unexpected: failed ? 1 : 0, skipped: 0, flaky: 0, duration: 1000 },
         suites: [{ specs: [{ title, file: 'tests/example.spec.ts', ok: !failed,
-          tests: [{ annotations, status: failed ? 'unexpected' : 'expected', results: [{ status: failed ? 'failed' : 'passed',
+          tests: [{ annotations: [...annotations, {type:'canvas_v4_group', description: kind === 'canvas' ? '131' : '130'}],
+            status: failed ? 'unexpected' : 'expected', results: [{ status: failed ? 'failed' : 'passed',
             ...(failed ? { error: { message: '[SITE_ACCESS_DENIED] HTTP 403' } } : {}) }] }] }] }],
         ...(kind === 'recovered' ? { recheck: { cases: [{ title, finalStatus: 'passed-on-recheck', firstFailure: { reason: '[SITE_ACCESS_DENIED] HTTP 403' }, secondIdentitySetup: identitySetup }] } } : {})
       };
@@ -69,6 +72,19 @@ test('notification entry point renders identities on successful, recovered, fail
       assert.match(output, /首次已登记 1\/1 条/);
       if (kind === 'recovered') assert.match(output, /复核已登记 1\/1 条/);
       const card = JSON.parse(output);
+      const elements = card.body.elements;
+      const footer = elements.at(-1);
+      assert.equal(footer.tag, 'collapsible_panel');
+      assert.equal(footer.expanded, false);
+      assert.match(footer.header.title.content, /运行详情/);
+      assert.equal(elements.filter(e => e.element_id === 'runDetails').length, 1);
+      const hidden = JSON.stringify(footer.elements);
+      const outside = JSON.stringify(elements.slice(0, -1));
+      for (const label of ['出口 IP', 'sdk_anonymous_id=test', 'sdk_id_v2=test', '画板 4.0 实际分组', '运行前出口检查']) {
+        assert.ok(hidden.includes(label), label);
+        assert.ok(!outside.includes(label), label);
+      }
+      if (failed) assert.match(outside, /Task ID.*Trace ID/);
       if (kind !== 'canvas') assert.equal(card.header.template, kind === 'passed' ? 'green' : kind === 'recovered' ? 'orange' : 'red');
     }
   } finally { await rm(root, { recursive: true, force: true }); }

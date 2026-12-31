@@ -1,3 +1,4 @@
+import { appendRunDetail } from './run-details-panel.mjs';
 import { isIP } from 'node:net';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -68,11 +69,7 @@ export function formatRunEgress(rows) {
 }
 
 export function withRunEgress(card, rows) {
-  const text = formatRunEgress(rows);
-  if (!card || !text) return card;
-  const section = { tag: 'markdown', content: text };
-  if (card.body?.elements) return { ...card, body: { ...card.body, elements: [...card.body.elements, section] } };
-  return { ...card, elements: [...(card.elements ?? []), section] };
+  return appendRunDetail(card, formatRunEgress(rows));
 }
 
 export async function persistRunEgress(file, rows) {

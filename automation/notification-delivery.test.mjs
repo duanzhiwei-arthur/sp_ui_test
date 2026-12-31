@@ -157,6 +157,9 @@ test('断言复核仍失败时发卡片和复核录屏，保留 SDK 和步骤，
   assert.match(messages[0].content, /Generate 按钮应可用/);
   assert.match(messages[0].content, /复核仍失败/);
   const sections = JSON.parse(messages[0].content).body.elements;
+  assert.equal(sections.at(-1).tag, 'collapsible_panel');
+  assert.equal(sections.at(-1).expanded, false);
+  assert.match(JSON.stringify(sections.at(-1).elements), /sdk_id_v2=test/);
   assert.match(sections[0].content, /task-initial/);
   assert.match(sections[0].content, /trace-initial/);
   assert.match(sections[1].content, /task-recheck/);

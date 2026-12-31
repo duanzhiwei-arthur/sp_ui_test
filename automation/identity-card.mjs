@@ -1,3 +1,5 @@
+import { appendRunDetail } from './run-details-panel.mjs';
+
 const identityKeys = ['sdk_anonymous_id', 'sdk_id_v2'];
 
 export function collectIdentitySetup(tests = []) {
@@ -29,7 +31,5 @@ export function withIdentitySetup(card, summary = {}) {
     return [`${id} · 首次 ${row.canvasGroup ?? '未确认'}${review ? ` · 复核 ${review.secondCanvasGroup ?? '未确认'}` : ''}`];
   });
   if (groups.length) lines.push('**画板 4.0 实际分组**', '130 对照组 · 131 实验组 · 132 降级', ...groups);
-  const section = { tag: 'markdown', content: lines.join('\n') };
-  if (card.body?.elements) return { ...card, body: { ...card.body, elements: [...card.body.elements, section] } };
-  return { ...card, elements: [...(card.elements ?? []), section] };
+  return appendRunDetail(card, lines.join('\n'));
 }

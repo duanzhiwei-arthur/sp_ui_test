@@ -1,3 +1,4 @@
+import { appendRunDetail } from './run-details-panel.mjs';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -49,11 +50,7 @@ export function runnerPreflightText(preflight) {
 }
 
 export function withRunnerPreflight(card, preflight) {
-  const content = runnerPreflightText(preflight);
-  if (!card || !content) return card;
-  const section = { tag: 'markdown', content };
-  if (card.body?.elements) return { ...card, body: { ...card.body, elements: [...card.body.elements, section] } };
-  return { ...card, elements: [...(card.elements ?? []), section] };
+  return appendRunDetail(card, runnerPreflightText(preflight));
 }
 
 export function buildRunnerBlockedCard(preflight, runUrl) {

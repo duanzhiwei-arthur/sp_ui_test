@@ -104,7 +104,11 @@ test('终止分支只发送环境阻塞卡片并返回失败，零业务用例',
     assert.equal(messages.length, 1);
     assert.equal(messages[0].msg_type, 'interactive');
     assert.match(messages[0].content, /执行环境阻塞/);
-    assert.match(messages[0].content, /业务用例执行数为 0/);
+    const elements = JSON.parse(messages[0].content).body.elements;
+    assert.match(elements[0].content, /业务用例执行数为 0/);
+    assert.equal(elements.at(-1).tag, 'collapsible_panel');
+    assert.equal(elements.at(-1).expanded, false);
+    assert.match(JSON.stringify(elements.at(-1).elements), /运行前出口检查/);
     assert.match(messages[0].content, /3.42.157.192/);
     assert.deepEqual(JSON.parse(await readFile(results, 'utf8')).suites, []);
   } finally { await rm(directory, { recursive: true, force: true }); }
