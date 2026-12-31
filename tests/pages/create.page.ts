@@ -136,6 +136,9 @@ export class CreatePage {
   async gotoProductPage(): Promise<void> {
     // Keep an explicitly configured variant when a test environment needs one.
     await this.navigate(process.env.PRODUCT_URL ?? '/products/customize-your-own');
+    const info = test.info();
+    const assignment = info.project.metadata.canvasAssignment as CanvasAssignment | undefined;
+    if (assignment?.experiment === 'canvas_v4_130') await assertCanvasAssignment(this.page, info, assignment);
     await expectVisibleWithAccessCheck(this.page, this.createTab);
   }
 
@@ -179,10 +182,13 @@ export class CreatePage {
   async waitForCustomizer(timeout = customizerTimeout): Promise<void> {
     await this.assertSiteAvailable();
     await expect(this.customizerLoading).toBeHidden({ timeout });
-    await expectVisibleWithAccessCheck(this.page, this.generateButton, timeout);
     const info = test.info();
     const assignment = info.project.metadata.canvasAssignment as CanvasAssignment | undefined;
-    if (assignment) await assertCanvasAssignment(this.page, info, assignment);
+    // TC-01 arrives via the home link, without gotoProductPage().
+    if (assignment && !info.annotations.some(a => a.type === 'canvas_v4_group')) {
+      await assertCanvasAssignment(this.page, info, assignment);
+    }
+    await expectVisibleWithAccessCheck(this.page, this.generateButton, timeout);
     await this.dismissMarketingPopup();
   }
 

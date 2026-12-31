@@ -32,6 +32,7 @@ export function normalizeTestFile(file, root = process.cwd()) {
   const relative = path.isAbsolute(file) ? path.relative(root, file) : file;
   const normalized = relative.replaceAll('\\', '/');
   if (!/^[\w./-]+\.ts$/u.test(normalized) || normalized.split('/').includes('..')) return undefined;
+  if (normalized === 'v4.spec.ts') return 'experiments/canvas-v4/v4.spec.ts';
   if (normalized === 'daily-parity.spec.ts') return 'experiments/canvas-v3/daily-parity.spec.ts';
   return /^(tests|experiments)\//u.test(normalized) ? normalized : `tests/${normalized}`;
 }

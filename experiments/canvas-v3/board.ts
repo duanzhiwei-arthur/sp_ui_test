@@ -114,20 +114,24 @@ export class ExperimentBoard {
     const assignment = this.info.project.metadata.canvasAssignment as CanvasAssignment | undefined;
     if (assignment) await assertCanvasAssignment(this.page, this.info, assignment);
     await this.snapshotHistory(); this.reserve();
+    await this.submitOnce(this.root.getByRole('button', { name: 'Generate', exact: true }));
+    await expect(this.root.locator('.jjb-v3-steps [aria-current="step"]')).toContainText('3D Preview');
+  }
+  protected async submitOnce(button: import('@playwright/test').Locator) {
     runAssets(this.page).beginGeneration();
     const origin = new URL(this.page.url()).origin;
     const [response] = await Promise.all([
       this.page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).origin === origin
         && new URL(r.url()).pathname.endsWith('/activity/tasks'), { timeout: 60_000 }),
-      this.root.getByRole('button', { name: 'Generate', exact: true }).click(),
+      button.click(),
     ]);
     expect(response.ok(), '[GENERATION_FAILED] 真实任务创建应成功；不自动重复提交').toBe(true);
     this.generated = true;
     this.note('真实生成请求', { status: response.status(), trace: response.headers()['x-trace-id'] });
-    await expect(this.root.locator('.jjb-v3-steps [aria-current="step"]')).toContainText('3D Preview');
   }
+  protected get viewer() { return this.root.locator('.jjb-v3-viewer'); }
   async wait2D(timeout = 300_000) {
-    const image = this.root.locator('.jjb-v3-viewer img[alt="Generated Toy Result"]');
+    const image = this.viewer.locator('img[alt="Generated Toy Result"]');
     const switch2d = this.root.getByRole('button', { name: /^(Switch to )?2D$/ }).filter({ visible: true });
     const generating = () => this.root.getByRole('progressbar', { name: 'Generating model', exact: true }).isVisible();
     const started = Date.now();

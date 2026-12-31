@@ -19,7 +19,7 @@ import { buildCanvasResultCard, isCanvasTreatment } from './canvas-result-card.m
 import { CANVAS_CASE_IDS, CANVAS_MAX_GENERATIONS_PER_RUN, hasCompleteCanvasScope, ALL_CASE_IDS, ALL_MAX_GENERATIONS_PER_RUN, hasCompleteAllScope, isCanvasControl } from './canvas-scope.mjs';
 import { failureCategory, failureCategoryLabel } from './failure-category.mjs';
 import { gaCookieRows } from './ga-cookie.mjs';
-import { collectIdentitySetup, withIdentitySetup } from './identity-card.mjs';
+import { collectIdentitySetup, collectCanvasGroup, withIdentitySetup } from './identity-card.mjs';
 import { collectFailureIds, withFailureIds } from './failure-ids.mjs';
 import { readRunnerPreflight, withRunnerPreflight, buildRunnerBlockedCard } from './runner-egress-preflight.mjs';
 import { collectRunEgress, formatRunEgress, withRunEgress, persistRunEgress } from './run-egress.mjs';
@@ -44,7 +44,7 @@ const canvasDaily = mode === 'daily' && process.env.CANVAS_AB_ENABLED === 'true'
 const canvasAll = mode === 'all' && process.env.CANVAS_AB_ENABLED === 'true';
 const selectedIds = mode === 'selected' ? selectedCaseIds(process.env.SELECTED_CASE_IDS) : null;
 const canvasSuite = canvasDaily || canvasAll || !!selectedIds;
-const canvasConfig = canvasAll || selectedIds ? 'experiments/canvas-v3/all.config.ts' : 'experiments/canvas-v3/stable.config.ts';
+const canvasConfig = canvasAll || selectedIds ? 'experiments/canvas-v4/all.config.ts' : 'experiments/canvas-v4/stable.config.ts';
 const feishuApiBase = 'https://open.feishu.cn';
 const maxImageBytes = 10 * 1024 * 1024;
 const maxFileBytes = 30 * 1024 * 1024;
@@ -345,12 +345,12 @@ async function collectFailures(suite, failures, failureArtifacts, failureDetails
   for (const spec of suite.specs ?? []) {
     const caseStatus = resolveCaseStatus(spec);
     const rawFile = spec.file ?? suite.file;
-    const file = isCanvasTreatment(spec.title) ? 'experiments/canvas-v3/daily-parity.spec.ts'
+    const file = isCanvasTreatment(spec.title) ? 'experiments/canvas-v4/v4.spec.ts'
       : rawFile && (path.isAbsolute(rawFile) ? rawFile : rawFile.startsWith('tests/') ? rawFile : `tests/${path.basename(rawFile)}`);
     const gaCookie = await collectGaCookie(spec.tests ?? []);
     const readRetries = (spec.tests ?? []).flatMap(test => test.annotations ?? []).filter(a => a.type === 'read-only-retry').length;
     caseResults.push({ title: spec.title, status: caseStatus, file, gaCookie, readRetries,
-      identitySetup: collectIdentitySetup(spec.tests ?? []) });
+      canvasGroup: collectCanvasGroup(spec.tests), identitySetup: collectIdentitySetup(spec.tests ?? []) });
     if (['failed', 'flaky'].includes(caseStatus)) {
       failures.push(spec.title);
       const failedResults = (spec.tests ?? [])

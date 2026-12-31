@@ -1,9 +1,10 @@
+import { assertV4Assignment } from './canvas-v4-assignment.js';
 import { expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { automationOrigins } from './automation-identity.js';
 import { statsigStableIdStorageKey } from '../experiments/experiment-registry.js';
 import { assertSiteAccess } from '../pages/site-access.js';
 
-export type CanvasAssignment = { stableId: string; variant: 'control' | 'treatment' };
+export type CanvasAssignment = { experiment?: 'canvas_v4_130'; stableId: string; variant: 'control' | 'treatment' };
 
 export async function installCanvasAssignment(context: BrowserContext, baseURL: string, assignment: CanvasAssignment) {
   await context.addInitScript(({ origins, key, id }) => {
@@ -16,6 +17,7 @@ export async function installCanvasAssignment(context: BrowserContext, baseURL: 
 }
 
 export async function assertCanvasAssignment(page: Page, info: TestInfo, assignment: CanvasAssignment) {
+  if (assignment.experiment === 'canvas_v4_130') return assertV4Assignment(page, info, assignment);
   const read = () => page.evaluate(() => {
     const w = window as unknown as {
       __jjbCanvasV3Enabled?: boolean;

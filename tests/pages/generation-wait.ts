@@ -6,7 +6,7 @@ import { assertSiteAccess } from './site-access.js';
 // Either a visible explicit error or Retry in the active preview is terminal.
 // A historical failed item, hidden panel or unrelated alert is not a new failure.
 export async function generationFailure(page: Page): Promise<string | undefined> {
-  const preview = page.locator('.product-image-container .jjb-app, #jjb-create-canvas .jjb-v3-viewer').filter({ visible: true });
+  const preview = page.locator('.product-image-container .jjb-app, #jjb-create-canvas .jjb-v3-viewer, #jjb-create-canvas .jjb-v4-viewer').filter({ visible: true });
   const errors = preview.getByText(/\b(?:error|failed|failure)\b|something went wrong|unable to generate|生成失败|生成出错|生成异常|无法生成|服务异常/i)
     .and(page.locator(':visible'));
   const messages = await errors.allTextContents();

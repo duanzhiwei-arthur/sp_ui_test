@@ -21,6 +21,7 @@ export function mergeRecheckResult(summary, recheckSummary, recheckedCases) {
     return {
       title: item.title,
       initialStatus: item.status,
+      secondCanvasGroup: matches.length === 1 ? matches[0].canvasGroup : undefined,
       firstIdentitySetup: item.identitySetup ?? null,
       secondIdentitySetup: matches.length === 1 ? matches[0].identitySetup ?? null : null,
       firstGaCookie: item.gaCookie ?? null,

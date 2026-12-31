@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { collectIdentitySetup, withIdentitySetup } from './identity-card.mjs';
+import { collectIdentitySetup, collectCanvasGroup, withIdentitySetup } from './identity-card.mjs';
 import { mergeRecheckResult, finalSummary } from './failure-recheck.mjs';
 import { buildGroupFailureCard, groupFailurePolicy } from './group-failure-policy.mjs';
 
@@ -72,4 +72,17 @@ test('notification entry point renders identities on successful, recovered, fail
       if (kind !== 'canvas') assert.equal(card.header.template, kind === 'passed' ? 'green' : kind === 'recovered' ? 'orange' : 'red');
     }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('画板按实际登记分组展示首次和复核，不以项目名推断未采集的分组', () => {
+  const group = (...values) => collectCanvasGroup([{ annotations: values.map(description => ({ type: 'canvas_v4_group', description })) }]);
+  assert.equal(group('131','131'), '131');
+  assert.equal(group('130','132'), '130 → 132');
+  assert.equal(group('unexpected'), '未确认');
+  assert.equal(group(), undefined);
+  const title = 'EXP-TC-01：画板 4.0';
+  const first = {caseResults:[{title,status:'failed',canvasGroup:group('132')}]};
+  const retry = {caseResults:[{title,status:'passed',canvasGroup:group('131')}]};
+  const summary = finalSummary(mergeRecheckResult(first, retry, first.caseResults));
+  assert.match(JSON.stringify(withIdentitySetup({ elements: [] }, summary)), /EXP-TC-01 · 首次 132 · 复核 131/);
 });

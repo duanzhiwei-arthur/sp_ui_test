@@ -15,7 +15,7 @@ Playwright + TypeScript 游客态回归。此工程保留当前远端用例、�
 | TC-03 | 上传图片 → 真实生成2D/3D → 两秒旋转 → 本轮资产加购 → 购物车 → Checkout商品及支付入口 | 每小时daily；生成、加购；不支付 |
 | TC-04 | 上传→提交生成→直接返回Create→Generate可用；不等2D/3D、不重新上传、不点第二次Generate | 每小时daily；后台任务可能继续 |
 | TC-05 | 图片＋Prompt生成 → 2D/3D及旋转 → History新增 → UI确认删除本轮资产 | 每小时daily；生成、精确删除 |
-| EXP-TC-01 | 进入新画板→3D Preview出现→上传图片→Duo→TRPG→Generate→真实2D/3D完成→旋转与放大缩小→本轮资产加购→购物车→Checkout商品及支付入口 | 每小时daily实验组；生成、加购，不支付、不删除 |
+| EXP-TC-01 | 画板 4.0 上传图片和描述 → Create Preview → 2D/3D → 旋转缩放 → 核对 History → 本轮资产加购 → 购物车 → Checkout 商品及支付入口 | 每小时daily实验组；生成、加购，不支付、不删除 |
 
 双组入口为**画板对照组TC-00～05六条＋画板实验组EXP-TC-01一条，共7条**。其他新画板实验用例已删除，不再发现或执行。TC-001仍独立运行；会员TC-06／TC-EXP-01已删除，点名入口同步移除。对照组仍先05后04，避免后台任务干扰完整生成检查。
 
@@ -40,20 +40,22 @@ npm run validate                          # 类型、语法、单元、默认发
 
 该通道不改变用例、复核次数、定时频率和群通知策略，也不在汇总仓库重复启用。GitHub／飞书整体不可用、告警工作流本身失败、调度根本未触发、成功状态的过期小时档跳过及未记录的通知故障仍不在兜底保证内；飞书幂等有时效，不宣称永久去重或零漏报。
 
-## 新画板实验（仅 EXP-TC-01）
+## 画板 4.0 实验回归
 
-文件：`experiments/canvas-v3/daily-parity.spec.ts`，只保留一条正常业务链路，不再单独执行Prompt、增信弹窗、返回Create或History删除实验。历史报告保留，不改写历史结果。
+每小时 daily 在独立游客上下文中串行执行 6 条对照组用例和 1 条实验组用例。`experiments/canvas-v4/v4.spec.ts` 使用 EXP-TC-01，旧版画板 3.0 用例仅保留在独立目录。远端还能通过 `mode=selected` 与 `case_ids=EXP-TC-01` 单独运行新版用例。手动 all 额外覆盖 TC-001。
 
-`test:canvas:stable`按真实stable_id分组，两个组用独立游客上下文，不强制开关；检查SDK实际ID、`canvas_v3_109.enable`与实际画板一致。不依赖独立的增信实验。旋转必须改变相机角度，放大/缩小必须分别缩短/增大相机距离，不能只凭鼠标动作判通过。加购核对本轮Asset ID，Checkout只校验商品与支付入口。
+前端实验为 `canvas_v4_130`。默认对照组 stable ID 为 1，实验组为 2。进入商品页时核对 SDK 身份、enable、前端实际登记组号及挂载画板，生成前再次核对。分组不符、降级到 132 或无法确认时停止该用例，不覆盖分流。首页 TC-00 使用对照组身份但未进入画板。卡片只展示实际采集到的组号，首跑和复核分开列出。群定时通知开关独立生效。
 
 ```sh
-# 只查看当前实验用例，不运行或覆盖执行报告
-CANVAS_PARITY_BASE_URL=https://jujubit.ai CANVAS_TREATMENT_STABLE_ID=2 npm run test:canvas:stable -- --list --reporter=list
-# 有头执行唯一实验用例，账本使用当天共享QA账本的绝对路径
-CANVAS_PARITY_BASE_URL=https://jujubit.ai CANVAS_TREATMENT_STABLE_ID=2 CANVAS_PARITY_ALLOW_GENERATION=true CANVAS_PARITY_LEDGER=/absolute/path/today-ledger.json npm run test:canvas:stable -- --headed
+# 查看两组用例，不运行
+CANVAS_PARITY_BASE_URL=https://jujubit.ai CANVAS_CONTROL_STABLE_ID=1 CANVAS_TREATMENT_STABLE_ID=2 npm run test:canvas:v4 -- --list --reporter=list
+# 仅本地模拟接口和分组保护
+npx playwright test -c verification/canvas-v4/playwright.config.ts --grep-invert @live
+# 线上只读核对两个分组和首屏
+CANVAS_V4_READ_ONLY=true npx playwright test -c verification/canvas-v4/playwright.config.ts --grep @live
 ```
 
-只设置实验ID就只跑实验组。需要两组共7条时，再加`CANVAS_CONTROL_STABLE_ID=1 ALLOW_PRODUCTION_GENERATION=true CONFIRM_PRODUCTION_GENERATION=YES TEST_IMAGE_SOLO=assets/two-dogs.jpeg`。本地两组共用当天账本，动作前预留，不提交账本。只换ID适用于同一实验名、参数和页面链路；不要复用其他实验ID。
+`test:canvas:stable` 也使用画板 4.0 双组配置。只设置实验组 ID 时仅发现实验用例。执行真实生成需要显式设置 `ALLOW_PRODUCTION_GENERATION=true`、`CONFIRM_PRODUCTION_GENERATION=YES`、`CANVAS_PARITY_ALLOW_GENERATION=true`，并将 `CANVAS_PARITY_LEDGER` 指向当天共享账本的绝对路径。运行对照组时再设置 `TEST_IMAGE_SOLO=assets/two-dogs.jpeg`。加购只核对本轮 Asset ID，Checkout 只验证商品和支付入口。
 
 ### 操作速度与双组并行
 
@@ -73,7 +75,7 @@ CANVAS_PARITY_BASE_URL=https://jujubit.ai CANVAS_TREATMENT_STABLE_ID=2 CANVAS_PA
 
 手动选择`mode=all`会使用独立`all.config.ts`，执行上表8条：双组7条＋TC-001。报告增加第三个折叠区展示TC-001，漏项、重复、跳过均不能标为全量通过。工作流可填写已验证的个人单聊`personal_chat_id`将**该次手动执行**的结果私发；先核实会话为p2p且机器人可发消息，避免误用群ID或其他应用的个人open_id。留空沿用`chat_id`或原群配置，定时任务不填此项。
 
-Preview入口`test:canvas`仅强制开启新画板开关，不修改增信实验、不证明真实分桶：
+历史画板 3.0 的 Preview 入口`test:canvas`仅强制开启旧实验开关，不修改增信实验、不证明真实分桶：
 
 ```sh
 npm run typecheck:canvas
@@ -134,7 +136,8 @@ TC-03核验本轮Asset ID、加购行键和购物车持久化；TC-05按本轮�
 
 ```text
 tests/                  当前远端case、Page Object、fixture
-experiments/canvas-v3/  新画板唯一实验用例，独立配置
+experiments/canvas-v4/  画板 4.0 双组回归与单独实验入口
+experiments/canvas-v3/  历史画板 3.0 用例与共用交互
 automation/             触发、复核、卡片、诊断、视频和自身单元测试
 verification/           框架模拟验证，独立于线上执行集合
 .github/workflows/      原有三个远端入口
